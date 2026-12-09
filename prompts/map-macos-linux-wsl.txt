@@ -1,0 +1,1 @@
+Follow ~/calmview/commands/map.md for this repo. The skills it mentions are ~/calmview/skills/model/SKILL.md and ~/calmview/skills/render/SKILL.md. The scripts it mentions live under ~/calmview.

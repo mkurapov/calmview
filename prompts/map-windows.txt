@@ -1,0 +1,1 @@
+Follow C:/Users/NAME/calmview/commands/map.md for this repo. The skills it mentions are C:/Users/NAME/calmview/skills/model/SKILL.md and C:/Users/NAME/calmview/skills/render/SKILL.md. The scripts it mentions live under C:/Users/NAME/calmview. Use these full paths in commands, and forward slashes for every path you write in the model.
