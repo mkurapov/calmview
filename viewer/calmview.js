@@ -6,14 +6,14 @@
 //
 // Attributes: src, deep-links (sync view state to the URL hash), theme="light|dark" (force a theme),
 // audience="<view id>" (show one audience view from metadata.views and hide the picker),
-// view="<node id>" (open inside this container instead of the model's metadata.start or L0),
+// view="<node id>" (open this container in place, and the ones around it, instead of the model's metadata.start),
 // step-width="<px>" (the narrowest a flow step's text wraps to in the sequence view; default 270),
 // pin-steps (in a flow taller than the window, pin the toolbar, the flow's description, lifeline heads and the phase scrolled
 // into at the top and scroll each step up to just under them; meant for a page that is the map, so off by default).
 // Styling: CSS custom properties --calmview-font, --calmview-fg, --calmview-muted, --calmview-bg, --calmview-surface,
 // --calmview-border, --calmview-edge, --calmview-accent, --calmview-radius, --calmview-sticky-top (with pin-steps:
 // where the pinned toolbar and heads stop, below a host page's own sticky header);
-// ::part(toolbar|breadcrumbs|audience-select|flow-select|flow-exit|step-nav|toggles|canvas|panel|context).
+// ::part(toolbar|title|audience-select|flow-select|flow-exit|step-nav|toggles|canvas|panel|context).
 
 const BROKER_RE = /kafka|nats|mqtt|rabbit|amqp|pub\/?sub|sqs|sns|eventbridge|kinesis|event ?hub|service ?bus/i
 const INFRA_TYPES = new Set(['database', 'network', 'data-asset'])
@@ -1044,6 +1044,13 @@ function nodeSize(n) {
   return { w: Math.min(maxW, Math.max(minW, Math.round(longest * 7.1) + 28 + extra)), h, lines }
 }
 
+// A container opened in place: a frame with its title (after its − toggle) on top of its parts' layout.
+const NEST_PAD = 14
+const NEST_TITLE = 26
+function blockSize(n, sub) {
+  return { w: Math.max(sub.w + NEST_PAD * 2, 160, Math.round(n.name.length * 6.6) + 46), h: sub.h + NEST_PAD + NEST_TITLE, frame: true }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Styles
 
@@ -1093,14 +1100,10 @@ button:hover, select:hover { border-color: var(--_edge); }
 button:focus-visible, select:focus-visible, a:focus-visible, .node:focus-visible { outline: 2px solid var(--_accent); outline-offset: 2px; }
 a { color: var(--_accent); }
 .bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 4px 0 8px; }
-/* Crumbs take what the tools leave and wrap their own text, so a longer trail (Expand all, a deep
-   level) never pushes the tools onto a new line; the tools only drop below when crumbs would get under 12rem. */
-.crumbs { flex: 1 1 12rem; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 14px; min-width: 0; }
-.crumbs button { border: 0; background: none; padding: 2px 4px; color: var(--_accent); }
-.crumbs .sep { color: var(--_muted); }
-.crumbs .here { font-weight: 600; padding: 2px 4px; }
-/* Items keep their padding for the hit area; pull the first back so its text lines up with the edge. */
-.crumbs > :first-child { margin-left: -4px; }
+/* The title (Overview, or the open flow's name) takes what the tools leave and wraps its own text, so a
+   long flow name never pushes the tools onto a new line; the tools only drop below when it would get under 12rem. */
+.title { flex: 1 1 12rem; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 14px; min-width: 0; }
+.title .here { font-weight: 600; }
 /* The flow picker ends the tools at a fixed width, with a slot after it kept for the exit button,
    so it sits in the same place whether a flow is open or not. In a flow the two join into one
    control that names the flow and offers the way out; they stay two controls underneath. */
@@ -1108,18 +1111,22 @@ a { color: var(--_accent); }
 .tools .pick[hidden] { display: none; }
 .tools select.flows { width: 230px; max-width: none; }
 .tools .exit { width: 28px; padding: 0; visibility: hidden; color: var(--_muted); font-size: 16px; line-height: 1; }
-:host(.seq) .tools select.flows { font-weight: 600; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+:host(.seq) .tools select.flows { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 :host(.seq) .tools .exit { visibility: visible; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 :host(.seq) .tools .exit:hover { color: var(--_fg); }
 .tools { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tools select { max-width: 230px; }
-/* View toggles: one click each, borderless inside a faint tray, so they read as one set of display
-   options apart from the flow controls after the divider. */
-.toggles { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--_radius); background: color-mix(in srgb, var(--_fg) 5%, transparent); }
-.toggles button { border-color: transparent; background: none; color: var(--_muted); padding: 1px 8px; }
-.toggles button:hover:not(:disabled) { border-color: transparent; color: var(--_fg); background: var(--_surface); }
+/* View toggles: one click each, joined in one outlined box with a divider between them, so each reads
+   as its own on/off button (not a choice between tabs) and the set stays apart from the flow controls
+   after the divider. The box clips the buttons to its corners, so focus draws inside them. */
+.toggles { display: flex; align-items: stretch; overflow: hidden; border: 1px solid var(--_border); border-radius: var(--_radius); background: var(--_surface); }
+.toggles button { border-color: transparent; border-radius: 0; background: none; color: var(--_muted); padding: 2px 10px; }
+.toggles button:not([hidden]) ~ button:not([hidden]) { border-left-color: var(--_border); }
+.toggles button:hover:not(:disabled) { border-color: transparent; color: var(--_fg); background: color-mix(in srgb, var(--_fg) 4%, transparent); }
+.toggles button:not([hidden]) ~ button:not([hidden]):hover:not(:disabled) { border-left-color: var(--_border); }
+.toggles button:focus-visible { outline-offset: -2px; }
 .tdiv { width: 1px; height: 18px; background: var(--_border); margin: 0 2px; }
-.toggles button[aria-pressed='true'] { color: var(--_accent); background: var(--_tint); }
+.toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { color: var(--_accent); background: var(--_tint); }
 .context { color: var(--_muted); font-size: 13px; margin: 0 0 8px; max-width: 72ch; }
 .body { display: flex; gap: 16px; align-items: flex-start; }
 .col { flex: 1 1 auto; min-width: 0; align-self: stretch; }
@@ -1182,7 +1189,6 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .node .stack { fill: var(--_surface); stroke: var(--_border); stroke-width: 1.25; }
 .node text { fill: var(--_fg); font-size: ${FONT}px; font-family: var(--_font); }
 .node .glyph { fill: none; stroke: var(--_muted); stroke-width: 1.25; }
-.node .chev { fill: var(--_muted); font-size: 13px; }
 .node.external .shape { stroke-dasharray: 4 3; }
 .node.ghost { opacity: .6; }
 .node.stub text { fill: var(--_muted); }
@@ -1218,6 +1224,11 @@ button:disabled { opacity: .4; cursor: default; }
 :host(.seq) .band rect { fill: none; }
 .band { cursor: default; }
 .band:hover rect { stroke: var(--_border); }
+.fold { cursor: pointer; }
+.fold rect { stroke: none; }
+.fold text { fill: var(--_muted); font-size: 12px; font-family: var(--_font); }
+.fold:hover text, .fold:focus-visible text { fill: var(--_accent); }
+.fold:focus { outline: none; }
 .squash { cursor: pointer; }
 .squash text { fill: var(--_muted); font-size: 12px; font-family: var(--_font); }
 .squash:hover text, .squash:focus-visible text { fill: var(--_accent); }
@@ -1293,7 +1304,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   constructor() {
     super()
     this.attachShadow({ mode: 'open' })
-    this.s = { audience: null, view: null, node: null, edge: null, flow: null, step: 0, expand: false, squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, supporting: false, changes: true, details: true }
+    this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, supporting: false, changes: true, details: true }
     this.m = null
   }
 
@@ -1338,16 +1349,15 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (!this.hasAttribute('tabindex')) this.tabIndex = 0
     this.shadowRoot.innerHTML = `<style>${CSS}</style>
       <div class="bar" part="toolbar">
-        <nav class="crumbs" part="breadcrumbs" aria-label="Level"></nav>
+        <div class="title" part="title breadcrumbs"></div>
         <div class="tools">
           <select class="aud" part="audience-select" aria-label="Audience" title="Who this view is for" hidden></select>
           <div class="toggles" part="toggles" role="group" aria-label="Show on the diagram">
             <button type="button" data-t="changes" aria-pressed="true" title="Mark what this option adds, changes and removes" hidden>Changes</button>
             <button type="button" data-t="protocols" aria-pressed="false" title="Show protocols on connections and flow steps">Protocols</button>
-            <button type="button" data-t="details" aria-pressed="true" title="Show the current step's details in a side panel: what it sends" hidden>Details</button>
+            <button type="button" data-t="details" aria-pressed="true" title="Show the details side panel" hidden>Details</button>
             <button type="button" data-t="infra" aria-pressed="false" title="Show databases and message brokers">Infrastructure</button>
             <button type="button" data-t="supporting" aria-pressed="false" title="Show supporting services: telemetry, analytics, alerting, notifications" hidden>Supporting</button>
-            <button type="button" data-t="expand" aria-pressed="false" title="Show every level at once">Expand all</button>
           </div>
           <span class="tdiv" aria-hidden="true"></span>
           <span class="seqnav" part="step-nav" hidden></span>
@@ -1364,7 +1374,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         <aside class="panel" part="panel" hidden></aside>
       </div>`
     const $ = (q) => this.shadowRoot.querySelector(q)
-    this.$ = { bar: $('.bar'), crumbs: $('.crumbs'), seqnav: $('.seqnav'), pick: $('.pick'), exit: $('.exit'), flows: $('.flows'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), tip: $('.tip'), tools: $('.tools') }
+    this.$ = { bar: $('.bar'), title: $('.title'), seqnav: $('.seqnav'), pick: $('.pick'), exit: $('.exit'), flows: $('.flows'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), tip: $('.tip'), tools: $('.tools') }
 
     this.$.tools.addEventListener('click', (e) => {
       if (e.target.closest('button[data-go]')) return this.onGo(e)
@@ -1372,7 +1382,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (!b) return
       const t = b.dataset.t
       this.s[t] = !this.s[t]
-      if (t === 'expand' && this.s.expand) this.s.flow = null
       if (t === 'changes') this.showChanges()
       this.update()
     })
@@ -1390,10 +1399,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       this.s.node = this.s.edge = null
       this.update()
     })
-    this.$.crumbs.addEventListener('click', (e) => this.onGo(e))
     this.$.svg.addEventListener('click', (e) => this.onCanvasClick(e))
     this.$.svg.addEventListener('keydown', (e) => {
-      if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-id],[data-edge],[data-step]')) {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-id],[data-edge],[data-step],[data-fold]')) {
         e.preventDefault()
         this.onCanvasClick(e)
       }
@@ -1579,17 +1587,18 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.update(false)
   }
 
-  // After a model swap: go back to the level, selection and flow of before, where they still exist.
+  // After a model swap: go back to the selection and flow of before, where they still exist. The
+  // containers opened in place are kept by id, so they stay open wherever the new model has them.
   keepPlace(prev) {
     const s = this.s
     const N = this.m.N
-    const open = (id) => id === null || (N.has(id) && N.get(id).children.length)
-    s.view = open(prev.view) ? prev.view : this.startView()
+    // setAudience resets them to the opening ones; a swap keeps the reader's. Ids this option lacks
+    // are kept too, so they open again on a tab that has them. Flow squashing is never reset.
+    s.open = new Set(prev.open)
     s.node = prev.node && N.has(prev.node) ? prev.node : null
     s.edge = null
     s.flow = prev.flow && this.m.flows.some((f) => f.id === prev.flow) ? prev.flow : null
     s.step = s.flow ? prev.step : 0
-    s.expand = !s.flow && prev.expand
   }
 
   setAudience(id) {
@@ -1597,8 +1606,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.s.audience = view ? id : null
     this.m = parseModel(applyView(this.doc, view))
     this.$.aud.value = this.s.audience || ''
-    // Ids differ between views (hidden nodes, merged connections), so start from the opening level.
-    Object.assign(this.s, { view: this.startView(), node: null, edge: null, flow: null, step: 0, expand: false })
+    // Ids differ between views (hidden nodes, merged connections), so start from the view's opening containers.
+    Object.assign(this.s, { open: this.startOpen(), node: null, edge: null, flow: null, step: 0 })
     this.$.flows.innerHTML =
       `<option value="">Step through a flow…</option>` + this.m.flows.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')
     this.$.pick.hidden = !this.m.flows.length
@@ -1613,7 +1622,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const view = this.views.find((v) => v['unique-id'] === this.s.audience) || null
     this.m = parseModel(applyView(this.doc, view))
     const s = this.s
-    if (s.view && !(this.m.N.has(s.view) && this.m.N.get(s.view).children.length)) s.view = this.startView()
     if (s.node && !this.m.N.has(s.node)) s.node = null
     if (s.edge) s.edge = null
     if (s.flow && !this.m.flows.some((f) => f.id === s.flow)) s.flow = null
@@ -1623,14 +1631,20 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.flows.value = s.flow || ''
   }
 
-  // The container to open in: the view="…" attribute, else metadata.start (which applyView sets from
-  // the audience view's own start). Anything that isn't a container in the current view means L0.
-  startView() {
-    if (!this.m) return null
+  // The containers the map opens with: the view="…" attribute, else metadata.start (which applyView
+  // sets from the audience view's own start), opened in place along with every container around it.
+  // Anything that isn't a container in the current view opens nothing.
+  startOpen() {
+    if (!this.m) return new Set()
     for (const id of [this.getAttribute('view'), this.m.meta.start]) {
-      if (id && this.m.N.has(id) && this.m.N.get(id).children.length) return id
+      if (id && this.m.N.has(id) && this.m.N.get(id).children.length) return new Set(this.m.path(id))
     }
-    return null
+    return new Set()
+  }
+
+  // Opens the containers around a node, so it is on screen.
+  reveal(id) {
+    if (id && this.m.N.has(id)) for (const p of this.m.path(id).slice(0, -1)) this.s.open.add(p)
   }
 
   // The union of the base and every option, in the current audience view, with what any option
@@ -1658,19 +1672,16 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const own = build()
     const u = this.unionModel()
     if (!u) return own
-    const keep = { m: this.m, diff: this.diff, reveal: this._reveal, view: this.s.view }
+    const keep = { m: this.m, diff: this.diff, reveal: this._reveal }
     let uni
     try {
       this.m = u.m
       this.diff = u.diff
-      // Inside a container this option moved, open its copy in the union.
-      if (u.alias.has(this.s.view)) this.s.view = u.alias.get(this.s.view)
       uni = build()
     } finally {
       this.m = keep.m
       this.diff = keep.diff
       this._reveal = keep.reveal
-      this.s.view = keep.view
     }
     return pinView(own, uni, u.alias) || own
   }
@@ -1686,14 +1697,19 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const v = p.get(k)
       return v && this.m.N.has(v) ? v : null
     }
-    // No calmview-view key means the opening level; an empty one means L0.
-    const view = id('calmview-view')
-    this.s.view = !p.has('calmview-view') ? this.startView() : view && this.m.N.get(view).children.length ? view : null
     this.s.node = id('calmview-node')
     const f = p.get('calmview-flow')
     this.s.flow = f && this.m.flows.some((x) => x.id === f) ? f : null
     this.s.step = Math.max(0, (parseInt(p.get('calmview-step'), 10) || 1) - 1)
-    this.s.expand = p.get('calmview-expand') === '1'
+    // Containers opened in place on the map; without calmview-open, the opening ones. Older links
+    // still work: calmview-view=<id> (a drilled-into level) opens that container and the ones around
+    // it, and calmview-expand=1 (Expand all) opens every container.
+    this.s.open = p.has('calmview-open') ? new Set((p.get('calmview-open') || '').split(',').filter(Boolean)) : this.startOpen()
+    const view = id('calmview-view')
+    if (view && this.m.N.get(view).children.length) for (const c of this.m.path(view)) this.s.open.add(c)
+    if (p.get('calmview-expand') === '1') for (const n of this.m.N.values()) if (n.children.length) this.s.open.add(n.id)
+    // A linked node is shown: the containers around it open.
+    this.reveal(this.s.node)
     // The reader's squashing on top of each flow's own list: "a,-b" squashes a and opens b. Ids this
     // model lacks are kept, so they still apply after a switch to a proposal option that has them.
     const sq = (p.get('calmview-squash') || '').split(',').filter(Boolean)
@@ -1704,17 +1720,19 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (!this.hasAttribute('deep-links')) return
     // Keep the page's own hash parts (e.g. a heading anchor, or a proposal page's calmview-option) exactly
     // as they were; only rewrite the calmview-* keys the map owns.
-    const own = /^calmview-(audience|view|node|flow|step|expand|squash)(=|$)/
+    const own = /^calmview-(audience|view|node|flow|step|expand|open|squash)(=|$)/
     const keep = location.hash.slice(1).split('&').filter((part) => part && !own.test(part))
     const p = new URLSearchParams()
     if (this.s.audience && !this.getAttribute('audience')) p.set('calmview-audience', this.s.audience)
-    if (this.s.view !== this.startView()) p.set('calmview-view', this.s.view || '')
     if (this.s.node) p.set('calmview-node', this.s.node)
     if (this.s.flow) {
       p.set('calmview-flow', this.s.flow)
       p.set('calmview-step', String(this.s.step + 1))
     }
-    if (this.s.expand) p.set('calmview-expand', '1')
+    // Written only when it differs from the opening containers; empty when the reader closed them all.
+    const start = this.startOpen()
+    const same = start.size === this.s.open.size && [...start].every((c) => this.s.open.has(c))
+    if (!same) p.set('calmview-open', [...this.s.open].join(','))
     const sq = [...this.s.squash.on, ...[...this.s.squash.off].map((x) => '-' + x)]
     if (sq.length) p.set('calmview-squash', sq.join(','))
     const h = [...keep, p.toString()].filter(Boolean).join('&')
@@ -1726,7 +1744,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       } catch {}
   }
 
-  // Crumbs, the step arrows and the exit button. A crumb leaves an open flow for that level.
+  // The step arrows and the exit button.
   onGo(e) {
     const b = e.target.closest('button[data-go]')
     if (!b) return
@@ -1734,17 +1752,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (go === '__exit-flow') this.s.flow = null
     else if (go === '__prev') this.s.step--
     else if (go === '__next') this.s.step++
-    else {
-      this.s.flow = null
-      this.goTo(go || null)
-    }
     this.update()
-  }
-
-  goTo(view) {
-    this.s.view = view
-    this.s.node = this.s.edge = null
-    this.s.expand = false
   }
 
   // ---- proposal diff: what this option does to a node or a link, against the base
@@ -1819,7 +1827,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // With the toggle off, would this view collapse anything into a stub?
   wouldStub() {
     this.s.supporting = false
-    const off = this.buildLevel(this.s.view)
+    const off = this.buildLevel(null)
     this.s.supporting = true
     return off.ids.includes(STUB)
   }
@@ -1861,13 +1869,31 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // Hidden supporting services collapse into one stub per level, with one arrow per caller.
     const stubbed = new Set()
     const okEnd = (id) => this.shown(id) || ((this.s.infra || !this.isInfra(id)) && this.hiddenSupport(id))
+    // Inside a container opened in place, a connection runs on to the part it reaches, as deep as
+    // the open containers go. The layout uses the links between this level's boxes; the drawing these.
+    const deep = (id, top) => {
+      if (top.id === STUB || !top.inside || top.id === C) return top.id
+      const p = this.m.path(id)
+      let i = p.indexOf(top.id)
+      while (this.isOpen(p[i]) && i + 1 < p.length && this.shown(p[i + 1])) i++
+      return p[i]
+    }
+    const drawn = new Map()
     for (const e of edges) {
       if (!okEnd(e.src) || !okEnd(e.dst)) continue
       if (this.hiddenSupport(e.src) && this.hiddenSupport(e.dst)) continue
       const a = at(e.src)
       const b = at(e.dst)
-      if (!a || !b || a.id === b.id || (!a.inside && !b.inside)) continue
+      if (!a || !b || (!a.inside && !b.inside)) continue
       if ((a.id !== STUB && !this.shown(a.id)) || (b.id !== STUB && !this.shown(b.id))) continue
+      const da = deep(e.src, a)
+      const db = deep(e.dst, b)
+      if (da !== db) {
+        const key = `${da}>${db}`
+        if (!drawn.has(key)) drawn.set(key, { key, a: da, b: db, edges: [] })
+        drawn.get(key).edges.push(e)
+      }
+      if (a.id === b.id) continue
       if (a.id === STUB) stubbed.add(e.src)
       if (b.id === STUB) stubbed.add(e.dst)
       if (!a.inside) ghosts.add(a.id)
@@ -1895,7 +1921,16 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const links = [...agg.values()].map((l) => ({ a: l.a, b: l.b }))
     // Lay out without the frame's own links: the frame is not a box in the columns.
     const laid = onFrame ? links.filter((l) => l.a !== C && l.b !== C) : links
-    const sizes = new Map(ids.map((id) => [id, nodeSize(N.get(id))]))
+    // A container opened in place is a block holding its parts' own layout.
+    const subs = new Map()
+    const sizes = new Map()
+    for (const id of ids) {
+      if (!ghosts.has(id) && id !== C && this.isOpen(id)) {
+        const sub = this.nestIn(id)
+        subs.set(id, sub)
+        sizes.set(id, blockSize(N.get(id), sub))
+      } else sizes.set(id, nodeSize(N.get(id)))
+    }
     const side = this.outerSides(ids, links)
     // Inside a container, its own parts stay in the middle columns even when they look external
     // (another scope's system the container includes): an outer column would pull the frame over
@@ -1912,7 +1947,66 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const frames = C && kids.length ? [frameAround(L, kids, C)] : undefined
     // The frame stands in for the container: its own edges run to and from the frame's border.
     if (onFrame) L.box.set(C, { ...frames[0] })
-    return { kind: 'level', ids, ghosts, links: [...agg.values()], sizes, L, frames }
+    // Containers opened in place: a frame each, outermost first, with their parts placed inside.
+    const opened = []
+    const all = [...ids]
+    const place = (id, b) => {
+      opened.push({ id, x: b.x, y: b.y, w: b.w, h: b.h, open: true })
+      const sub = subs.get(id)
+      const ox = b.x + (b.w - sub.w) / 2
+      const oy = b.y + NEST_TITLE
+      for (const k of sub.kids) {
+        const kb = sub.box.get(k)
+        const abs = { x: ox + kb.x, y: oy + kb.y, w: kb.w, h: kb.h }
+        L.box.set(k, abs)
+        sizes.set(k, sub.sizes.get(k))
+        all.push(k)
+        if (sub.subs.has(k)) {
+          subs.set(k, sub.subs.get(k))
+          place(k, abs)
+        }
+      }
+    }
+    for (const id of ids) if (subs.has(id)) place(id, L.box.get(id))
+    return { kind: 'level', ids: all, ghosts, framed: new Set(opened.map((f) => f.id)), links: [...drawn.values()], sizes, L, frames: frames || opened.length ? [...(frames || []), ...opened] : undefined }
+  }
+
+  // ---- containers opened in place on the map (the + before a container's name)
+  canOpen(id) {
+    const n = this.m.N.get(id)
+    return !!n && n.children.some((c) => this.shown(c))
+  }
+  isOpen(id) {
+    return this.s.open.has(id) && this.canOpen(id)
+  }
+
+  // The parts of a container opened in place, laid out on their own, with its open parts nested the same way.
+  nestIn(C) {
+    const { N, edges } = this.m
+    const kids = N.get(C).children.filter((id) => this.shown(id))
+    const subs = new Map()
+    const sizes = new Map()
+    for (const k of kids) {
+      if (this.isOpen(k)) {
+        const sub = this.nestIn(k)
+        subs.set(k, sub)
+        sizes.set(k, blockSize(N.get(k), sub))
+      } else sizes.set(k, nodeSize(N.get(k)))
+    }
+    const kidSet = new Set(kids)
+    const toKid = (id) => this.m.path(id).find((p) => kidSet.has(p))
+    const seen = new Set()
+    const links = []
+    for (const e of edges) {
+      if (!this.shown(e.src) || !this.shown(e.dst)) continue
+      const a = toKid(e.src)
+      const b = toKid(e.dst)
+      if (!a || !b || a === b || seen.has(`${a}>${b}`)) continue
+      seen.add(`${a}>${b}`)
+      links.push({ a, b })
+    }
+    const L = layered(kids, links, { dir: 'LR', size: (id) => sizes.get(id), gapRank: 56, gapNode: 14 })
+    return { ...L, subs, kids, sizes }
   }
 
   // Actors and external systems go to the outer columns: left (or top) when they mostly call into
@@ -1954,63 +2048,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const tb = layered(ids, links, { ...o, dir: 'TB', size, gapRank: 44 + wide / 2 })
     const fit = (L) => Math.min(1, avail / Math.max(1, L.w))
     return fit(tb) > fit(lr) + 0.05 ? tb : lr
-  }
-
-  buildExpanded() {
-    const { N, edges, roots } = this.m
-    const sizes = new Map()
-    const PAD = 14
-    const TITLE = 26
-    const leafOf = new Map()
-    const layoutIn = (C) => {
-      const kids = (C ? N.get(C).children : roots).filter((id) => this.shown(id))
-      const subs = new Map()
-      for (const k of kids) {
-        const visibleKids = N.get(k).children.filter((c) => this.shown(c))
-        if (visibleKids.length) {
-          const sub = layoutIn(k)
-          subs.set(k, sub)
-          sizes.set(k, { w: Math.max(sub.w + PAD * 2, 160, Math.round(N.get(k).name.length * 6.6) + 28), h: sub.h + PAD + TITLE, frame: true })
-        } else sizes.set(k, nodeSize(N.get(k)))
-      }
-      const kidSet = new Set(kids)
-      const toKid = (id) => this.m.path(id).find((p) => kidSet.has(p))
-      const links = []
-      for (const e of edges) {
-        if (!this.shown(e.src) || !this.shown(e.dst)) continue
-        const a = toKid(e.src)
-        const b = toKid(e.dst)
-        if (a && b && a !== b) links.push({ a, b })
-      }
-      const side = C ? new Map() : this.outerSides(kids, links)
-      const L = layered(kids, links, { dir: 'LR', size: (id) => sizes.get(id), gapRank: 56, gapNode: 14, side })
-      return { ...L, subs, kids }
-    }
-    const root = layoutIn(null)
-    const abs = new Map()
-    const frames = []
-    const place = (L, ox, oy) => {
-      for (const id of L.kids) {
-        const b = L.box.get(id)
-        const x = ox + b.x
-        const y = oy + b.y
-        if (L.subs.has(id)) {
-          frames.push({ id, x, y, w: b.w, h: b.h })
-          const sub = L.subs.get(id)
-          place(sub, x + (b.w - sub.w) / 2, y + TITLE)
-        } else abs.set(id, { x, y, w: b.w, h: b.h })
-      }
-    }
-    place(root, 0, 0)
-    const agg = new Map()
-    for (const e of edges) {
-      if (!abs.has(e.src) || !abs.has(e.dst) || e.src === e.dst) continue
-      const key = `${e.src}>${e.dst}`
-      if (!agg.has(key)) agg.set(key, { key, a: e.src, b: e.dst, edges: [] })
-      agg.get(key).edges.push(e)
-    }
-    for (const id of abs.keys()) leafOf.set(id, true)
-    return { kind: 'expanded', ids: [...abs.keys()], ghosts: new Set(), links: [...agg.values()], sizes, L: { box: abs, w: root.w, h: root.h }, frames }
   }
 
   // The containers drawn as one lifeline in this flow: the reader's choice for it, else the flow's own list.
@@ -2348,21 +2385,21 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const flow = s.flow && this.m.flows.find((f) => f.id === s.flow)
     if (flow) s.step = Math.min(Math.max(0, s.step), flow.steps.length - 1)
 
-    this.renderCrumbs(flow)
+    this.renderTitle(flow)
     const seq = !!flow
     this.classList.toggle('seq', seq)
-    const view = seq ? this.buildSeq(flow) : this.pinned(() => (s.expand ? this.buildExpanded() : this.buildLevel(s.view)))
+    const view = seq ? this.buildSeq(flow) : this.pinned(() => this.buildLevel(null))
     this.view = view
     // The Supporting toggle only shows when it would change this view: a stub to expand, or
     // supporting services on screen to collapse again. Flows always show what they use.
     const sup = this.$.tools.querySelector('button[data-t="supporting"]')
-    // Expand all has no stub, so there the toggle is the only way to show them.
-    // A flow draws every stop it uses, so Infrastructure does nothing there, and Expand all would
-    // leave the flow: neither shows while one is open.
+    // A flow draws every stop it uses, so Infrastructure does nothing there and doesn't show.
     this.$.tools.querySelector('button[data-t="infra"]').hidden = !!flow
-    this.$.tools.querySelector('button[data-t="expand"]').hidden = !!flow
-    // Details only shows in a flow whose steps have some.
-    this.$.tools.querySelector('button[data-t="details"]').hidden = !(flow && flow.steps.some(hasDetails))
+    // Details only shows where there is a side panel to hide: a flow whose steps have details, or
+    // a proposal's map, whose panel sums up the option.
+    const det = this.$.tools.querySelector('button[data-t="details"]')
+    det.hidden = flow ? !flow.steps.some(hasDetails) : !this._diff
+    det.title = flow ? "Show the current step's details in a side panel: what it sends" : 'Show the side panel that sums up this option'
     sup.hidden = !!flow || this.supCount() < 2 || (view.kind === 'level' && !view.ids.includes(STUB) && !(s.supporting && this.wouldStub()))
     if (seq) this.renderSeq(view, flow)
     else this.renderSvg(view)
@@ -2418,8 +2455,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     ;(sc || window).scrollBy({ top: delta, behavior: smooth ? 'smooth' : 'auto' })
   }
 
-  renderCrumbs(flow) {
-    const { N } = this.m
+  renderTitle(flow) {
     // The flow picker keeps its place at the end of the tools in both views; in a flow the step
     // arrows open before it and the exit button fills the slot kept for it after it.
     this.$.seqnav.hidden = !flow
@@ -2427,26 +2463,13 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (flow) {
       const total = flow.steps.length
       this.$.seqnav.innerHTML = `<button type="button" data-go="__prev" ${this.s.step === 0 ? 'disabled' : ''} aria-label="Previous step">←</button><span aria-live="polite">${this.s.step + 1} / ${total}</span><button type="button" data-go="__next" ${this.s.step >= total - 1 ? 'disabled' : ''} aria-label="Next step">→</button>`
-      // A flow belongs to no level, so the crumbs give way to its name: the picker cuts long names short.
-      this.$.crumbs.innerHTML = `<span class="here">${esc(flow.name)}</span>`
+      // The flow's name, in full: the picker cuts long names short.
+      this.$.title.innerHTML = `<span class="here">${esc(flow.name)}</span>`
       this.$.ctx.textContent = firstSentence(flow.desc, 220)
       return
     }
-    if (this.s.expand) {
-      this.$.crumbs.innerHTML = `<span class="here">Overview</span>`
-      this.$.ctx.textContent = firstSentence(this.m.desc, 220)
-      return
-    }
-    const path = this.s.view ? this.m.path(this.s.view) : []
-    const parts = [`<button type="button" data-go="">Overview</button>`]
-    path.forEach((id, i) => {
-      const n = N.get(id)
-      parts.push(`<span class="sep" aria-hidden="true">›</span>`)
-      parts.push(i === path.length - 1 ? `<span class="here" aria-current="location">${esc(n.name)}</span>` : `<button type="button" data-go="${esc(id)}">${esc(n.name)}</button>`)
-    })
-    if (!path.length) parts[0] = `<span class="here" aria-current="location">Overview</span>`
-    this.$.crumbs.innerHTML = parts.join('')
-    this.$.ctx.textContent = firstSentence(this.s.view ? N.get(this.s.view).desc : this.m.desc, 220)
+    this.$.title.innerHTML = `<span class="here">Overview</span>`
+    this.$.ctx.textContent = firstSentence(this.m.desc, 220)
   }
 
   renderSvg(view) {
@@ -2477,7 +2500,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       <marker id="mk-fg" class="mk mk-fg" viewBox="0 0 10 10" refX="${MK_REF}" refY="5" markerUnits="userSpaceOnUse" markerWidth="${MK_SIZE}" markerHeight="${MK_SIZE}" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>
     </defs>`)
 
-    // Frames: every container in expand-all, the open container in a level view
+    // Frames: the container drilled into, and every container opened in place
     if (view.frames) {
       for (const f of view.frames) {
         const n = N.get(f.id)
@@ -2491,9 +2514,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       }
     }
     // Frame titles go above the edges, so an arrow crossing into a frame doesn't cover its name.
-    const frameTitles = (view.frames || []).map(
-      (f) => `<g class="frame" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><text x="${f.x + 12}" y="${f.y + 18}">${esc(f.title || N.get(f.id).name)}</text></g>`
-    )
+    // A container opened in place has a − before its name that closes it again.
+    const frameTitles = (view.frames || []).map((f) => {
+      const name = f.title || N.get(f.id).name
+      const title = `<g class="frame" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><text x="${f.x + (f.open ? 26 : 12)}" y="${f.y + 18}">${esc(name)}</text></g>`
+      return f.open ? title + foldToggle(f.id, name, f.x + 4, f.y + 4) : title
+    })
 
     // Edges
     const placed = [] // label boxes already drawn, to skip overlapping ones
@@ -2571,8 +2597,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const nd = this.dNode(id)
       if (nd) cls += ` d-${nd}`
       else if (this.diff && id !== STUB) cls += ' d-same'
-      const label = (container ? `${n.name}, ${n.children.length} parts, open` : n.name) + (nd ? `, ${DIFF_WORDS[nd]}` : '')
-      out.push(`<g class="${cls}" data-id="${esc(id)}" tabindex="0" role="button" aria-label="${esc(label)}">${shape(n, b, container, this.m.brokers.has(id))}${text(n, b, size.lines || nodeSize(n).lines)}${container ? `<text class="chev" x="${b.x + b.w - 12}" y="${b.y + b.h / 2 + 4}">›</text>` : ''}${nd ? badge(nd, b) : ''}</g>`)
+      // A container at this level opens in place on click (its stacked box says it has parts); one
+      // from another level (a ghost) goes there.
+      const label = (container ? `${n.name}, ${n.children.length} parts, ${ghost ? 'go into it' : 'open here'}` : n.name) + (nd ? `, ${DIFF_WORDS[nd]}` : '')
+      out.push(`<g class="${cls}" data-id="${esc(id)}" tabindex="0" role="button" aria-label="${esc(label)}"${container && !ghost ? ' aria-expanded="false"' : ''}>${shape(n, b, container, this.m.brokers.has(id))}${text(n, b, size.lines || nodeSize(n).lines)}${nd ? badge(nd, b) : ''}</g>`)
     }
 
     if (!view.ids.length) {
@@ -2675,7 +2703,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       p.innerHTML = this.edgePanel(l)
       return
     }
-    if (this._diff) {
+    if (this._diff && this.s.details) {
       p.hidden = false
       p.innerHTML = this.proposalPanel()
       return
@@ -2720,7 +2748,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   proposalPanel() {
     const P = this.proposal || {}
     const opt = P.option || {}
-    const parts = [`<h3>${esc(opt.name || this.m.name)}</h3>`]
+    const parts = [`<div class="phead"><h3>${esc(opt.name || this.m.name)}</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">×</button></div>`]
     const points = P.summary ? String(P.summary).split(/(?<=[.!?])\s+(?=[A-Z])/).filter(Boolean) : []
     if (points.length) parts.push(`<ul>${points.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`)
     // Trade-offs are written "Pro: …", "Con: …", "Risk: …"; each kind gets its own subtitle, and a
@@ -2777,7 +2805,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const parts = [`<div class="phead"><h3>${esc(n.name)}<span class="chip">${esc(this.kindLabel(n))}</span></h3><button type="button" class="close" data-act="close" aria-label="Close">×</button></div>`]
     if (this.diff) parts.push(this.diffNote(n))
     if (n.desc) parts.push(`<p>${esc(n.desc)}</p>`)
-    if (n.children.length) parts.push(`<p><button type="button" data-act="open" data-id="${esc(n.id)}">Show its ${n.children.length} parts</button></p>`)
     if (n.interfaces.length) {
       parts.push(`<h4>Interfaces</h4><ul>`)
       for (const i of n.interfaces) {
@@ -2842,6 +2869,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const s = this.s
     const nodeEl = e.target.closest('[data-id]')
     const edgeEl = e.target.closest('[data-edge]')
+    const foldEl = !s.flow && e.target.closest('[data-fold]')
+    if (foldEl) return this.toggleOpen(foldEl.dataset.fold)
     if (s.flow) {
       const sqEl = e.target.closest('[data-squash]')
       if (sqEl) {
@@ -2865,16 +2894,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       }
       const n = this.m.N.get(id)
       s.edge = null
-      if (this.view.ghosts.has(id) && n.children.length) {
-        // A node from another level that has parts of its own: drill into it.
-        this.goTo(n.parent)
-        s.node = null
-        s.view = id
-      } else if (this.view.ghosts.has(id)) {
-        // A leaf from another level (e.g. an external system): show its details here, stay put.
-        s.node = s.node === id ? null : id
-      } else if (!s.expand && !nodeEl.dataset.frame && n.children.some((c) => this.shown(c))) {
-        this.goTo(id)
+      if (!nodeEl.dataset.frame && n.children.some((c) => this.shown(c))) {
+        // A container at this level: open it where it stands.
+        return this.toggleOpen(id)
       } else s.node = s.node === id ? null : id
       this.update()
       return
@@ -2891,6 +2913,21 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     }
   }
 
+  // Opens a container in place on the map, or closes it, keeping focus on its toggle.
+  toggleOpen(id) {
+    const s = this.s
+    if (s.open.has(id)) {
+      s.open.delete(id)
+      // Closing takes the parts inside off screen, and regroups the connections.
+      if (s.node && s.node !== id && this.m.path(s.node).includes(id)) s.node = null
+    } else s.open.add(id)
+    s.edge = null
+    this.update()
+    // Focus stays on the container: the ⊟ of its open frame, or its box again once closed.
+    const q = globalThis.CSS.escape(id)
+    this.shadowRoot.querySelector(`[data-fold="${q}"], .node[data-id="${q}"]`)?.focus({ preventScroll: true })
+  }
+
   onPanelClick(e) {
     const t = e.target.closest('[data-act]')
     if (!t) return
@@ -2898,17 +2935,13 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const s = this.s
     if (t.dataset.act === 'close') s.node = s.edge = null
     else if (t.dataset.act === 'hide-details') s.details = false
-    else if (t.dataset.act === 'open') this.goTo(t.dataset.id)
     else if (t.dataset.act === 'flow') {
       s.flow = t.dataset.id
       s.step = 0
       s.node = s.edge = null
     } else if (t.dataset.act === 'select') {
       const id = t.dataset.id
-      if (!s.expand) {
-        const parent = this.m.N.get(id).parent
-        if (id !== s.view && parent !== s.view && !(this.view.ids.includes(id) && !this.view.ghosts.has(id))) this.goTo(parent)
-      }
+      this.reveal(id)
       s.node = id
     }
     this.update()
@@ -2932,8 +2965,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     } else if (e.key === 'Escape') {
       if (s.node || s.edge) s.node = s.edge = null
       else if (s.flow) s.flow = null
-      else if (s.expand) s.expand = false
-      else if (s.view) this.goTo(this.m.N.get(s.view).parent)
       else return
       this.update()
     }
@@ -2990,6 +3021,13 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 function protocolLabel(es) {
   const set = new Set(es.map((e) => e.detail || e.protocol).filter(Boolean))
   return [...set].join(', ')
+}
+
+// The ⊟ before the title of a container opened in place on the map, which closes it: the same glyph
+// as the sequence view's band toggle.
+function foldToggle(id, name, x, y) {
+  const what = `Close ${name}`
+  return `<g class="fold" data-fold="${esc(id)}" tabindex="0" role="button" aria-label="${esc(what)}" aria-expanded="true"><title>${esc(what)}</title><rect x="${r1(x)}" y="${r1(y)}" width="20" height="20" fill="transparent"/><text x="${r1(x + 10)}" y="${r1(y + 14)}" text-anchor="middle">⊟</text></g>`
 }
 
 function shape(n, b, container, broker) {

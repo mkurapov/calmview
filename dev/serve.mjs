@@ -2,7 +2,7 @@
 // Live preview for working on the renderer or a model: serves one diagram that imports
 // viewer/calmview.js straight from source and reloads the page whenever the viewer, a model or a
 // theme changes. No build step, no dependencies. The viewer keeps its state in the URL hash
-// (deep-links), and a reload keeps the hash, so you stay on the same drill-down / flow / audience.
+// (deep-links), and a reload keeps the hash, so you keep the same open containers / flow / audience.
 //
 // Usage: node dev/serve.mjs [<model.architecture.json | dir> ...] [--theme <theme.json>] [--port 4180] [--host 127.0.0.1]
 //   Each path is a model file or a directory searched for *.architecture.json and *.proposal.json (a few levels deep,

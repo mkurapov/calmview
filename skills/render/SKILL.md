@@ -37,7 +37,7 @@ Default output location: `<model-name>.html` next to the model, unless the user 
 
 ## 3. Check the result
 
-If a browser tool is available, open the page and look at it: top level, one drill-down, one flow if the model has flows. Otherwise say it wasn't viewed.
+If a browser tool is available, open the page and look at it: top level, one container opened in place, one flow if the model has flows. Otherwise say it wasn't viewed.
 
 ## 4. Reply
 
@@ -48,7 +48,7 @@ Give the output path, the node / relationship / flow counts the script printed, 
 One model, several readers. Someone calling the system from outside needs its public surface; someone working on it needs the internals. Don't make a second CALM file per reader, since it drifts from the code. Add views to the model instead:
 
 - Mark the nodes outsiders call with `"metadata": {"public": true}` (the public APIs; usually the services with exposed ports).
-- Add `metadata.views` at the top of the model. A view with no `keep` is the full model. A view with `keep` shows only the nodes its selectors pick (`external`: top-level nodes with no parts, `public`, `type:<node-type>`, or a node id) plus their top-level container. `external` skips the parts of a group of externals, so keep those by id: the group comes along as their container. When the system is nested inside its operator's group, keep the system by id too; otherwise the operator becomes the top-level container and the system's internals collapse into a box named after the operator. Set `metadata.start` to the operator's id (a view can override it with its own `start`) so the viewer opens inside the operator, with the system visible. Everything else collapses into one *internal* node per container, so connections and flows still make sense.
+- Add `metadata.views` at the top of the model. A view with no `keep` is the full model. A view with `keep` shows only the nodes its selectors pick (`external`: top-level nodes with no parts, `public`, `type:<node-type>`, or a node id) plus their top-level container. `external` skips the parts of a group of externals, so keep those by id: the group comes along as their container. When the system is nested inside its operator's group, keep the system by id too; otherwise the operator becomes the top-level container and the system's internals collapse into a box named after the operator. Set `metadata.start` to the operator's id (a view can override it with its own `start`) so the viewer opens with the operator open in place and the system visible inside it. Everything else collapses into one *internal* node per container, so connections and flows still make sense.
 
 ```json
 "views": [
@@ -64,18 +64,18 @@ One model, several readers. Someone calling the system from outside needs its pu
 
 `hide` (node or flow ids) forces items out; `"internal": false` drops hidden nodes instead of combining them. A step value of `null` drops that step; `{"description": "…", "reverse": true}` also flips its arrow. In a view, flow steps between hidden nodes disappear and repeats merge, so an outside reader steps through only the calls that cross the boundary. Steps that now connect to the internal node usually need rewording: their original text names internal services.
 
-The viewer shows an audience picker when the model has views, and keeps the choice in the URL (`calmview-audience=<id>`). `audience="<id>"` on `<calmview-map>` pins one view and hides the picker, but the full model is still in the page; use `--audience` when readers must not see the internals. `view="<node id>"` on `<calmview-map>` opens one embed inside that container, overriding `metadata.start` and the view's `start`.
+The viewer shows an audience picker when the model has views, and keeps the choice in the URL (`calmview-audience=<id>`). `audience="<id>"` on `<calmview-map>` pins one view and hides the picker, but the full model is still in the page; use `--audience` when readers must not see the internals. `view="<node id>"` on `<calmview-map>` opens one embed with that container (and the ones around it) open in place, overriding `metadata.start` and the view's `start`.
 
 ## What the viewer does
 
 For explaining the page to users, or choosing what to put in the model:
 
 - **Starts simple.** Opens at the top level: names and arrows only. Databases and message brokers are hidden until *Infrastructure* is on; protocol labels appear with *Protocols*.
-- **Drill-down.** Any node with `composed-of` children opens its level on click. Neighbours outside the level show faded at the edge, and connections roll up to the nearest visible node. *Expand all* shows every level at once as nested frames.
+- **Open in place.** The map is one level, with no breadcrumbs. Clicking a node with `composed-of` children opens it where it stands, as a frame around its parts (⊟ closes it); connections roll up to the nearest visible node. Any number of containers can be open at once.
 - **Details.** Hover shows the first sentence of the description. Click shows the details panel: kind, description, interfaces, every connection, and source links built from `metadata.sources`, `metadata.repository` and `metadata.generated-from`.
 - **Flows.** *Step through a flow* lays the flow out top to bottom in order of first appearance, with message brokers as a bar alongside. Use Prev / Next or the arrow keys; the active hop is highlighted. On rendered pages, in a flow taller than the window, the toolbar, lifeline heads and the phase being read stay pinned at the top and each step scrolls up to just under them. Embeds don't pin by default, since pinning over someone else's article is intrusive; add `pin-steps` to `<calmview-map>` to opt in, with `--calmview-sticky-top` (the site's sticky header height) and `--calmview-bg` (the page colour) set to match the site.
-- **Step details.** When a flow's steps carry `metadata.detail` (the longer account behind a short step label) or `metadata.messages` (the requests, responses or signed documents they send), a Details side panel follows the current step with that text and each message's format, a Definition link and its example as highlighted JSON. *Details* in the toolbar hides and shows it.
-- **Deep links.** View state lives in the URL hash (`#calmview-view=<id>&calmview-node=<id>&calmview-flow=<id>&calmview-step=<n>`), so a wiki page can link to one step of a flow.
+- **Step details.** When a flow's steps carry `metadata.detail` (the longer account behind a short step label) or `metadata.messages` (the requests, responses or signed documents they send), a Details side panel follows the current step with that text and each message's format, a Definition link and its example as highlighted JSON. *Details* in the toolbar hides and shows it. On a proposal's map, the same toggle hides and shows the panel that sums up the option.
+- **Deep links.** View state lives in the URL hash (`#calmview-node=<id>&calmview-open=<id>,…&calmview-flow=<id>&calmview-step=<n>`), so a wiki page can link to one step of a flow.
 - **Theming.** Takes fonts and colours from the host page through `--calmview-*` CSS variables, and follows the host's light or dark mode (a `data-theme` or `dark` class on `<html>`, else the OS setting). `theme="light|dark"` on the element forces one.
 - **Externals.** Actors and external systems sit in the outer columns, callers left and called systems right. External systems have a dashed outline. A group whose parts are all external (one outside party's systems) counts as external too: it sits at the edge, and its box and frame are dashed. With arrows both ways, the arrow into the external is drawn above the one coming back.
 - **Layout.** Deterministic: the same model always draws the same picture. Each level is laid out left to right or top to bottom, whichever fits the width better.
