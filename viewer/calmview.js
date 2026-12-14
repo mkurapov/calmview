@@ -1045,6 +1045,8 @@ function nodeSize(n) {
 }
 
 // A container opened in place: a frame with its title (after its − toggle) on top of its parts' layout.
+// The smallest a map is drawn: narrower than that, it scrolls sideways instead.
+const MAP_MIN_SCALE = 0.6
 const NEST_PAD = 14
 const NEST_TITLE = 26
 function blockSize(n, sub) {
@@ -1306,8 +1308,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.attachShadow({ mode: 'open' })
     this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, supporting: false, changes: true, details: true }
     this.m = null
-    // The layout direction chosen for each level, per model (see levelDir).
-    this._dirs = new WeakMap()
     // The direction each level had last, across models, so a new choice turns it only when needed.
     this._lastDir = new Map()
   }
@@ -1448,7 +1448,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const w = this.clientWidth
       if (this.m && Math.abs(w - (this._lastW || 0)) > 80) {
         this._lastW = w
-        this._dirs = new WeakMap()
         this.update(false)
       } else this.fit()
     })
@@ -1948,7 +1947,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         sizes.set(id, blockSize(N.get(id), sub))
       } else sizes.set(id, nodeSize(N.get(id)))
     }
-    const L = this.layLevel(this.levelDir(C, ids, laid, o), ids, laid, (id) => sizes.get(id), o)
+    const size = (id) => sizes.get(id)
+    const L = this.layLevel(this.levelDir(C, ids, laid, size, o), ids, laid, size, o)
     // Inside a container: frame its parts, so the grouping stays visible after drilling in.
     const frames = C && kids.length ? [frameAround(L, kids, C)] : undefined
     // The frame stands in for the container: its own edges run to and from the frame's border.
@@ -2055,31 +2055,20 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return layered(ids, links, { ...o, dir, size, gapRank: dir === 'LR' ? 64 + wide : 44 + wide / 2 })
   }
 
-  // The level's direction: left to right or top to bottom, whichever needs less shrinking to fit the
-  // width with every container closed. It is chosen once per level of a model and kept: opening a
-  // container in place or switching a toggle grows the picture without turning it on its side. Only a
-  // new model (audience, Changes) or a big change in width chooses again, and then the direction the
-  // level had last stays unless it no longer fits well: left to right turns only when it would shrink
-  // below 75% and top to bottom fits clearly better; top to bottom turns back once left to right fits.
-  levelDir(C, ids, links, o) {
-    if (!this._dirs.has(this.m)) this._dirs.set(this.m, new Map())
-    const dirs = this._dirs.get(this.m)
+  // The level's direction: left to right, unless that would not fit the width even shrunk as far as a
+  // map goes (MAP_MIN_SCALE), so it would scroll sideways, and top to bottom fits better. Checked on every
+  // draw, so opening a container that makes the map too wide turns it, and anything that leaves left to
+  // right fitting (selecting a node, opening a container that still fits) never does. A level that went
+  // top to bottom turns back only once left to right fits with room to spare (MAP_MIN_SCALE + 0.1), so a
+  // width or a container near the edge doesn't flip it back and forth.
+  levelDir(C, ids, links, size, o) {
     const key = C || ''
-    if (!dirs.has(key)) {
-      const avail = this.mapWidth()
-      const closed = (id) => nodeSize(this.m.N.get(id))
-      const fit = (dir) => Math.min(1, avail / Math.max(1, this.layLevel(dir, ids, links, closed, o).w))
-      const lr = fit('LR')
-      const tb = fit('TB')
-      const prev = this._lastDir.get(key)
-      let dir
-      if (prev === 'LR') dir = lr < 0.75 && tb > lr + 0.15 ? 'TB' : 'LR'
-      else if (prev === 'TB') dir = lr >= 0.95 ? 'LR' : 'TB'
-      else dir = tb > lr + 0.05 ? 'TB' : 'LR'
-      dirs.set(key, dir)
-      this._lastDir.set(key, dir)
-    }
-    return dirs.get(key)
+    const avail = this.mapWidth()
+    const fit = (dir) => Math.min(1, avail / Math.max(1, this.layLevel(dir, ids, links, size, o).w))
+    const lr = fit('LR')
+    const dir = this._lastDir.get(key) === 'TB' ? (lr >= MAP_MIN_SCALE + 0.1 ? 'LR' : 'TB') : lr < MAP_MIN_SCALE && fit('TB') > lr ? 'TB' : 'LR'
+    this._lastDir.set(key, dir)
+    return dir
   }
 
   // The containers drawn as one lifeline in this flow: the reader's choice for it, else the flow's own list.
@@ -2653,7 +2642,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const avail = Math.max(200, this.$.stage.clientWidth - 2)
     // A flow is read one row at a time, so it keeps its text readable and scrolls sideways instead;
     // a map is read at a glance and may shrink further.
-    const floor = this.classList.contains('seq') ? 0.85 : 0.6
+    const floor = this.classList.contains('seq') ? 0.85 : MAP_MIN_SCALE
     const scale = Math.max(floor, Math.min(1, avail / this._dims.w))
     const w = String(Math.round(this._dims.w * scale))
     this.$.svg.setAttribute('width', w)
