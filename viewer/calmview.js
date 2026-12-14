@@ -1151,20 +1151,36 @@ a { color: var(--_accent); }
 :host(.long) .pphase.on { display: block; position: absolute; left: 0; right: 0; top: 0; padding: 4px 12px 6px; background: var(--_pin-bg); box-shadow: 0 1px 0 var(--_border); color: var(--_fg); font-size: var(--_pp-fs, 15px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 :host(.long) .pphase.current { color: var(--_accent); }
 svg { display: block; margin: 0 auto; overflow: visible; }
-.panel { flex: 0 0 320px; max-width: 320px; border: 1px solid var(--_border); border-radius: var(--_radius); background: var(--_surface); padding: 12px 14px; font-size: 13px; max-height: 640px; overflow: auto; }
+/* The side panel (a node, a connection, a proposal's summary, a flow step's details): docked along the
+   diagram's right edge, as tall as the diagram, with a hairline between them. Dragging that edge resizes
+   it (--_pw, one width for every panel, kept between visits) up to 60% of the width; until then each kind
+   has its own width (--_pwd), wider for a step's code. Its content (.pin) sticks to the top of the window
+   while the diagram scrolls past (under the toolbar when that pins too), scrolls on its own when longer
+   than the window, and doesn't hand its scroll on to the page. Its width never comes from its content
+   (contain: inline-size): a step's long unbroken line, such as a URL, scrolls inside its code block
+   instead of widening the panel, the viewer and a host column that grows to fit its content. */
+.body.docked { gap: 0; }
+.panel { contain: inline-size; --_pwd: 320px; --_pin-top: calc(var(--calmview-sticky-top, 0px) + 8px); flex: 0 0 var(--_pw, var(--_pwd)); max-width: min(var(--_pw, var(--_pwd)), 60%, var(--_pfit, 100%)); min-width: 260px; align-self: stretch; border-left: 1px solid var(--_border); background: var(--_surface); font-size: 13px; }
+.panel.steps { --_pwd: 400px; }
+:host(.long) .panel { --_pin-top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + var(--_ctx-h, 0px) + 8px); }
+.pin { position: sticky; top: var(--_pin-top); max-height: calc(100vh - var(--_pin-top) - 8px); overflow: auto; overscroll-behavior: contain; padding: 12px 16px; }
+.resize { flex: none; align-self: stretch; width: 9px; margin-left: 7px; cursor: col-resize; position: relative; touch-action: none; }
+.resize::after { content: ''; position: absolute; top: 0; bottom: 0; right: -1px; width: 3px; background: transparent; transition: background .12s; }
+.resize:hover::after, .resize.drag::after, .resize:focus-visible::after { background: var(--_accent); }
+.resize:focus-visible { outline: none; }
+:host(.narrow) .resize { display: none; }
+/* A flow too wide for its column scrolls sideways; the handle then lies over the diagram's edge instead
+   of beside it, so the diagram runs up to the panel's hairline rather than being cut off short of it. */
+:host(.xscroll) .resize { margin-left: -9px; z-index: 7; }
+:host(.narrow) .pin { position: static; max-height: none; overflow: visible; padding-left: 0; padding-right: 0; }
 :host(.narrow) .body { flex-direction: column; }
-:host(.narrow) .panel { flex-basis: auto; max-width: none; width: 100%; }
+:host(.narrow) .panel { flex-basis: auto; max-width: none; min-width: 0; width: 100%; border-left: 0; border-top: 1px solid var(--_border); }
 .panel h3 { margin: 0 0 4px; font-size: 15px; }
 .panel h4 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; color: var(--_fg); }
 .panel h5 { margin: 8px 0 2px; font-size: 12px; font-weight: 600; color: var(--_muted); }
 .panel p { margin: 0 0 8px; }
 .panel ul, .panel ol { margin: 0; padding-left: 18px; }
 .panel li { margin: 2px 0; }
-/* A flow's step details panel: wider, for code, and pinned beside a long flow as it scrolls. */
-.panel.steps { flex-basis: 400px; max-width: 400px; }
-:host(.long) .panel.steps { position: sticky; top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + var(--_ctx-h, 0px) + 8px); max-height: calc(100vh - var(--calmview-sticky-top, 0px) - var(--_bar-h, 44px) - var(--_ctx-h, 0px) - 24px); }
-:host(.narrow) .panel.steps { flex-basis: auto; max-width: none; }
-.panel .step-text { font-weight: 600; }
 .panel p code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: color-mix(in srgb, var(--_fg) 6%, transparent); border-radius: 4px; padding: 0 3px; }
 .msg { border-top: 1px solid var(--_border); margin-top: 12px; }
 .msg h4 { margin-top: 10px; }
@@ -1177,7 +1193,8 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .code .jl { color: color-mix(in srgb, var(--_fg) 60%, #c2410c); }
 .chip { display: inline-block; font-size: 11.5px; border: 1px solid var(--_border); border-radius: 999px; padding: 0 8px; color: var(--_muted); margin: 0 4px 6px 0; }
 .muted { color: var(--_muted); }
-.phead { position: sticky; top: -12px; z-index: 1; display: flex; align-items: flex-start; gap: 8px; margin: -12px -14px 4px; padding: 12px 14px 4px; background: var(--_surface); border-radius: calc(var(--_radius) - 1px) calc(var(--_radius) - 1px) 0 0; }
+.phead { position: sticky; top: -12px; z-index: 1; display: flex; align-items: flex-start; gap: 8px; margin: -12px -16px 4px; padding: 12px 16px 4px; background: var(--_surface); }
+:host(.narrow) .phead { position: static; margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }
 .phead h3 { flex: 1 1 auto; min-width: 0; }
 .phead h3 .chip { display: block; width: fit-content; margin: 4px 0 0; font-weight: 400; }
 .close { flex: none; border: 0; padding: 0 4px; font-size: 16px; line-height: 1; color: var(--_muted); }
@@ -1300,7 +1317,7 @@ button:disabled { opacity: .4; cursor: default; }
 
 class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   static get observedAttributes() {
-    return ['src', 'base', 'theme', 'audience', 'view']
+    return ['src', 'base', 'theme', 'audience', 'view', 'flow']
   }
 
   constructor() {
@@ -1375,10 +1392,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
           <div class="pwrap"><div class="pphase" aria-hidden="true"></div></div>
           <div class="stage" part="canvas"><svg role="group"></svg><div class="tip" role="tooltip" popover="manual"></div></div>
         </div>
+        <div class="resize" role="separator" aria-orientation="vertical" aria-label="Resize details panel" title="Drag to resize, double-click to reset" tabindex="0" hidden></div>
         <aside class="panel" part="panel" hidden></aside>
       </div>`
     const $ = (q) => this.shadowRoot.querySelector(q)
-    this.$ = { bar: $('.bar'), title: $('.title'), seqnav: $('.seqnav'), pick: $('.pick'), exit: $('.exit'), flows: $('.flows'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), tip: $('.tip'), tools: $('.tools') }
+    this.$ = { bar: $('.bar'), title: $('.title'), seqnav: $('.seqnav'), pick: $('.pick'), exit: $('.exit'), flows: $('.flows'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), resize: $('.resize'), tip: $('.tip'), tools: $('.tools') }
 
     this.$.tools.addEventListener('click', (e) => {
       if (e.target.closest('button[data-go]')) return this.onGo(e)
@@ -1441,6 +1459,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.svg.addEventListener('pointermove', (e) => this.moveTip(e))
     this.$.svg.addEventListener('pointerout', () => this.hideTip())
     this.$.panel.addEventListener('click', (e) => this.onPanelClick(e))
+    this.initResize()
     this.addEventListener('keydown', (e) => this.onKey(e))
 
     this._ro = new ResizeObserver(() => {
@@ -1476,7 +1495,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
   attributeChangedCallback(name) {
     if (!this.$) return
-    if (name === 'src' || name === 'base' || name === 'audience' || name === 'view') this.load()
+    if (name === 'src' || name === 'base' || name === 'audience' || name === 'view' || name === 'flow') this.load()
     if (name === 'theme') this.applyTheme()
   }
 
@@ -1611,7 +1630,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.m = parseModel(applyView(this.doc, view))
     this.$.aud.value = this.s.audience || ''
     // Ids differ between views (hidden nodes, merged connections), so start from the view's opening containers.
-    Object.assign(this.s, { open: this.startOpen(), node: null, edge: null, flow: null, step: 0 })
+    Object.assign(this.s, { open: this.startOpen(), node: null, edge: null, flow: this.startFlow(), step: 0 })
     this.$.flows.innerHTML =
       `<option value="">Step through a flow…</option>` + this.m.flows.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')
     this.$.pick.hidden = !this.m.flows.length
@@ -1644,6 +1663,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (id && this.m.N.has(id) && this.m.N.get(id).children.length) return new Set(this.m.path(id))
     }
     return new Set()
+  }
+
+  // The flow the embed opens on: the flow="…" attribute, when the current view has that flow.
+  startFlow() {
+    const f = this.getAttribute('flow')
+    return f && this.m && this.m.flows.some((x) => x.id === f) ? f : null
   }
 
   // Opens the containers around a node, so it is on screen.
@@ -2453,11 +2478,13 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (write) this.writeHash()
   }
 
-  // Scrolls whatever scrolls the page (the window, or a scrolling box around the map) so the step,
-  // or the phase heading it opens, sits just under the pinned toolbar and heads.
+  // Scrolls whatever scrolls the page (the window, or a scrolling box around the map) so the step
+  // sits just under the pinned toolbar, heads and phase name. A step that opens a phase scrolls its
+  // heading up into the pinned strip, so the new phase name takes the strip over on that same step
+  // instead of the old one covering the heading until the next step.
   scrollStepToTop(row) {
-    const phase = this.$.svg.querySelector(`.seq-phase[data-step="${row.dataset.step}"]`)
-    const target = phase || row
+    const step = Number(row.dataset.step)
+    const phase = this.$.svg.querySelector(`.seq-phase[data-step="${step}"]`)
     let sc = null
     for (let el = this.parentElement || this.getRootNode().host; el; el = el.parentElement || (el.getRootNode() && el.getRootNode().host)) {
       const oy = getComputedStyle(el).overflowY
@@ -2467,13 +2494,30 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       }
     }
     const top = sc ? sc.getBoundingClientRect().top : 0
-    // A step inside a phase scrolls in under that phase's pinned name, so leave room for it too.
-    const inPhase = !phase && (this.view.phases || []).some((p) => p.at < Number(row.dataset.step))
-    const pinned = (parseFloat(getComputedStyle(this.$.bar).top) || 0) + this.$.bar.offsetHeight + this.$.ctx.offsetHeight + this.$.heads.offsetHeight + (inPhase ? 30 : 0) + 8
-    const delta = target.getBoundingClientRect().top - top - pinned
+    // Where the pinned heads end, and how tall the pinned phase name is when it shows.
+    const heads = (parseFloat(getComputedStyle(this.$.bar).top) || 0) + this.$.bar.offsetHeight + this.$.ctx.offsetHeight + this.$.heads.offsetHeight
+    const strip = this.pinnedPhaseHeight()
+    // pinPhase pins a heading once its bottom is within 4 px of the strip's end; land it 2 px inside.
+    const delta = phase
+      ? phase.getBoundingClientRect().bottom - top - (heads + strip - 2)
+      : row.getBoundingClientRect().top - top - (heads + ((this.view.phases || []).some((p) => p.at < step) ? strip : 0) + 8)
     if (Math.abs(delta) < 2) return
     const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
     ;(sc || window).scrollBy({ top: delta, behavior: smooth ? 'smooth' : 'auto' })
+  }
+
+  // The pinned phase name's height, measured even while it is hidden.
+  pinnedPhaseHeight() {
+    const pp = this.$.pphase
+    if (pp.classList.contains('on')) return pp.offsetHeight
+    // Before any phase has pinned it holds no text, which would measure only its padding.
+    const empty = !pp.textContent
+    if (empty) pp.textContent = 'X'
+    pp.classList.add('on')
+    const h = pp.offsetHeight
+    pp.classList.remove('on')
+    if (empty) pp.textContent = ''
+    return h
   }
 
   renderTitle(flow) {
@@ -2638,11 +2682,23 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
   fit() {
     if (!this._dims) return
-    this.classList.toggle('narrow', this.clientWidth < 1080)
-    const avail = Math.max(200, this.$.stage.clientWidth - 2)
     // A flow is read one row at a time, so it keeps its text readable and scrolls sideways instead;
     // a map is read at a glance and may shrink further.
     const floor = this.classList.contains('seq') ? 0.85 : MAP_MIN_SCALE
+    // The panel stays docked beside the diagram, where the reader sees it while stepping, whenever the
+    // diagram at its smallest scale and a panel of the least width (260 px) fit side by side. Only then
+    // does it drop under the diagram, below the fold of a tall flow. Below 1080 px the panel narrows as
+    // far as that to leave the diagram its room; wider viewers keep the panel's own width.
+    const room = this.clientWidth - 16 - this._dims.w * floor
+    const small = this.clientWidth < 1080
+    this.classList.toggle('narrow', small && (this.$.resize.hidden || room < 260))
+    if (small && !this.$.resize.hidden && room >= 260) this.$.panel.style.setProperty('--_pfit', `${Math.floor(room)}px`)
+    else this.$.panel.style.removeProperty('--_pfit')
+    // The width the stage has with no gap before the panel: the handle's width and margin, while docked.
+    const gap = this.$.resize.hidden || this.classList.contains('narrow') ? 0 : 16
+    const full = this.$.stage.clientWidth + (this.classList.contains('xscroll') ? 0 : gap)
+    this.classList.toggle('xscroll', !!gap && this.classList.contains('seq') && this._dims.w * 0.85 > full - 2)
+    const avail = Math.max(200, this.$.stage.clientWidth - 2)
     const scale = Math.max(floor, Math.min(1, avail / this._dims.w))
     const w = String(Math.round(this._dims.w * scale))
     this.$.svg.setAttribute('width', w)
@@ -2705,41 +2761,32 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
   renderPanel(view, flow) {
     const p = this.$.panel
-    p.classList.toggle('steps', view.kind === 'seq')
-    if (view.kind === 'seq') {
-      const on = this.s.details && flow && flow.steps.some(hasDetails)
-      p.hidden = !on
-      p.innerHTML = on ? this.stepPanel(flow) : ''
-      if (on) p.scrollTop = 0
-      return
+    const seq = view.kind === 'seq'
+    p.classList.toggle('steps', seq)
+    let html = ''
+    if (seq) {
+      if (this.s.details && flow && flow.steps.some(hasDetails)) html = this.stepPanel(flow)
+    } else if (this.s.node && this.m.N.has(this.s.node)) html = this.nodePanel(this.m.N.get(this.s.node))
+    else {
+      const l = this.s.edge && view.links.find((x) => x.key === this.s.edge)
+      if (l) html = this.edgePanel(l)
+      else if (this._diff && this.s.details) html = this.proposalPanel()
     }
-    if (this.s.node && this.m.N.has(this.s.node)) {
-      p.hidden = false
-      p.innerHTML = this.nodePanel(this.m.N.get(this.s.node))
-      return
-    }
-    const l = this.s.edge && view.links.find((x) => x.key === this.s.edge)
-    if (l) {
-      p.hidden = false
-      p.innerHTML = this.edgePanel(l)
-      return
-    }
-    if (this._diff && this.s.details) {
-      p.hidden = false
-      p.innerHTML = this.proposalPanel()
-      return
-    }
-    p.hidden = true
-    p.innerHTML = ''
+    p.hidden = this.$.resize.hidden = !html
+    p.parentElement.classList.toggle('docked', !!html)
+    p.innerHTML = html && `<div class="pin">${html}</div>`
+    // A new step starts at the top of its details; a node or connection keeps where it was scrolled.
+    if (html && seq) p.firstElementChild.scrollTop = 0
   }
 
-  // Step details: in a flow whose steps have details, the panel follows the current step: its text, the
+  // Step details: in a flow whose steps have details, the panel follows the current step: the
   // longer account the short step label leaves out, then each message with its format, a link to where
   // it is defined and an example.
   stepPanel(flow) {
     const st = flow.steps[this.s.step]
+    // Headed by the step's number, so the panel names the step it describes; its label and its two ends
+    // are already on screen (the highlighted row and lifeline heads), so the rest says only what they leave out.
     const parts = [`<div class="phead"><h3>Step ${this.s.step + 1}</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">×</button></div>`]
-    if (st.desc) parts.push(`<p class="step-text">${esc(st.desc)}</p>`)
     for (const para of st.detail.split(/\n\s*\n/).filter((x) => x.trim())) parts.push(`<p>${inlineCode(para)}</p>`)
     if (!hasDetails(st)) parts.push(`<p class="muted">No details for this step.</p>`)
     for (const msg of st.messages) {
@@ -2751,6 +2798,62 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       parts.push(`</section>`)
     }
     return parts.join('')
+  }
+
+  // The side panel's width: dragged by its edge, or by the arrow keys when the edge has focus, between
+  // 260 px and 60% of the viewer; a double-click puts each kind of panel back to its own width. One width
+  // for every panel, kept in localStorage, so it holds across views, flows, reloads and every viewer on
+  // the site. The diagram refits as it moves.
+  initResize() {
+    const KEY = 'calmview:panel-width'
+    const h = this.$.resize
+    const p = this.$.panel
+    const max = () => Math.max(260, Math.round(((p.parentElement && p.parentElement.clientWidth) || 1000) * 0.6))
+    let frame = 0
+    const set = (w, save) => {
+      w = Math.round(Math.min(max(), Math.max(260, w)))
+      p.style.setProperty('--_pw', `${w}px`)
+      h.setAttribute('aria-valuenow', String(w))
+      h.setAttribute('aria-valuemin', '260')
+      h.setAttribute('aria-valuemax', String(max()))
+      if (!frame) frame = requestAnimationFrame(() => ((frame = 0), this.fit()))
+      if (save) try { localStorage.setItem(KEY, String(w)) } catch {}
+    }
+    let stored = NaN
+    try { stored = Number(localStorage.getItem(KEY)) } catch {}
+    if (stored > 0) p.style.setProperty('--_pw', `${Math.max(260, Math.round(stored))}px`)
+    h.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      h.setPointerCapture(e.pointerId)
+      h.classList.add('drag')
+      const x0 = e.clientX
+      const w0 = p.getBoundingClientRect().width
+      const move = (ev) => set(w0 + x0 - ev.clientX, false)
+      const up = (ev) => {
+        h.classList.remove('drag')
+        h.removeEventListener('pointermove', move)
+        h.removeEventListener('pointerup', up)
+        h.removeEventListener('pointercancel', up)
+        set(w0 + x0 - ev.clientX, true)
+      }
+      h.addEventListener('pointermove', move)
+      h.addEventListener('pointerup', up)
+      h.addEventListener('pointercancel', up)
+    })
+    h.addEventListener('dblclick', () => {
+      p.style.removeProperty('--_pw')
+      h.removeAttribute('aria-valuenow')
+      try { localStorage.removeItem(KEY) } catch {}
+      this.fit()
+    })
+    h.addEventListener('keydown', (e) => {
+      const d = { ArrowLeft: 16, ArrowRight: -16 }[e.key]
+      if (!d) return
+      e.preventDefault()
+      e.stopPropagation()
+      set(p.getBoundingClientRect().width + d, true)
+    })
   }
 
   // A message's doc: a URL as given, or a path in the model's repository (with an optional #anchor).
