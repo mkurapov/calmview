@@ -1274,6 +1274,13 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .edge:hover .line { stroke: var(--_fg); opacity: 1; }
 .edge.selected .line, .edge.active .line { stroke: var(--_accent); stroke-width: 2.25; opacity: 1; }
 .edge.done .line { stroke: var(--_fg); opacity: .8; }
+/* Arrows off: an edge is hidden until a box at either end is pointed at (lit) or selected.
+   Opacity, not visibility, so lit arrows fade in and out instead of popping. */
+.edge.quiet { opacity: 0; pointer-events: none; transition: opacity .18s ease-out; }
+.edge.quiet.lit { opacity: 1; pointer-events: auto; transition-duration: .12s; }
+.edge:is(.lit, .kin):not(.selected) .line { stroke: var(--_fg); opacity: .4; stroke-width: 1.5; }
+@media (prefers-reduced-motion: reduce) { .edge.quiet { transition: none; } }
+
 .edge text { fill: var(--_muted); font-size: 11px; font-family: var(--_font); paint-order: stroke; stroke: var(--_surface); stroke-width: 4px; stroke-linejoin: round; }
 .edge.active text { fill: var(--_accent); }
 .mk path { fill: var(--_edge); }
@@ -1367,7 +1374,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   constructor() {
     super()
     this.attachShadow({ mode: 'open' })
-    this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, changes: true, details: true }
+    this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, arrows: false, changes: true, details: true }
     this.m = null
     // The direction each level had last, across models, so a new choice turns it only when needed.
     this._lastDir = new Map()
@@ -1422,6 +1429,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
             <button type="button" data-t="protocols" aria-pressed="false" title="Show protocols on connections and flow steps">Protocols</button>
             <button type="button" data-t="details" aria-pressed="true" title="Show the details side panel" hidden>Details</button>
             <button type="button" data-t="infra" aria-pressed="false" title="Show databases and message brokers">Infrastructure</button>
+            <button type="button" data-t="arrows" aria-pressed="false" title="Show every connection. Off, a box's connections show when you point at it or select it">Arrows</button>
           </div>
           <span class="tdiv" aria-hidden="true"></span>
           <span class="seqnav" part="step-nav" hidden></span>
@@ -1499,9 +1507,17 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       this._shownStep = null
       this.update()
     })
-    this.$.svg.addEventListener('pointerover', (e) => this.showTip(e))
+    this.$.svg.addEventListener('pointerover', (e) => {
+      this.showTip(e)
+      this.lightUp(e)
+    })
     this.$.svg.addEventListener('pointermove', (e) => this.moveTip(e))
-    this.$.svg.addEventListener('pointerout', () => this.hideTip())
+    this.$.svg.addEventListener('pointerout', (e) => {
+      this.hideTip()
+      this.lightUp(e, true)
+    })
+    this.$.svg.addEventListener('focusin', (e) => this.lightUp(e))
+    this.$.svg.addEventListener('focusout', (e) => this.lightUp(e, true))
     this.$.panel.addEventListener('click', (e) => this.onPanelClick(e))
     this.initResize()
     this.addEventListener('keydown', (e) => this.onKey(e))
@@ -2431,6 +2447,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.view = view
     // A flow draws every stop it uses, so Infrastructure does nothing there and doesn't show.
     this.$.tools.querySelector('button[data-t="infra"]').hidden = !!flow
+    this.$.tools.querySelector('button[data-t="arrows"]').hidden = !!flow
     // Details only shows where there is a side panel to hide: a flow whose steps have details, or
     // a proposal's map, whose panel sums up the option.
     const det = this.$.tools.querySelector('button[data-t="details"]')
@@ -2538,6 +2555,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // Highlight sets
     const sel = s.node
     const selEdge = s.edge
+    // A selected connection keeps the others between the same two boxes on show (the reply, say).
+    const selLink = selEdge && view.links.find((l) => l.key === selEdge)
+    const pairOf = (l) => !!selLink && [l.a, l.b].every((x) => x === selLink.a || x === selLink.b)
     const neighbours = new Set()
     if (sel) {
       for (const l of view.links) {
@@ -2626,11 +2646,17 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (selEdge === l.key || (sel && (l.a === sel || l.b === sel))) {
         cls += ' selected'
         marker = 'mk-accent'
-      } // Arrows not touching the selection keep their resting look; the selected ones stand out on their own.
+      } else if (pairOf(l)) {
+        cls += ' kin'
+        marker = 'mk-fg'
+      } else if (!s.arrows && !(ed && this.diff && s.changes)) cls += ' quiet'
+      // Arrows not touching the selection keep their resting look; the selected ones stand out on their own.
+      // With Arrows off they are hidden (quiet) until a box at either end is pointed at; what a proposal
+      // changes stays drawn, since that is what its map is for.
       let label = s.protocols ? protocolLabel(l.edges) : ''
       if (label && !fits(g.mx, g.my - 4, label.length * 6.2)) label = ''
       const names = `${N.get(l.a).name} to ${N.get(l.b).name}`
-      out.push(`<g class="${cls}" data-edge="${esc(l.key)}" tabindex="-1" aria-label="${esc(names)}">
+      out.push(`<g class="${cls}" data-edge="${esc(l.key)}" data-a="${esc(l.a)}" data-b="${esc(l.b)}" tabindex="-1" aria-label="${esc(names)}">
         <path class="hit" d="${g.d}"/><path class="line" d="${trimEnd(g.d, MK_TRIM)}" marker-end="url(#${marker})"/>
         ${label ? `<text x="${r1(g.mx)}" y="${r1(g.my - 4)}" text-anchor="middle">${esc(label)}</text>` : ''}</g>`)
     }
@@ -3171,6 +3197,31 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   }
 
   // ---- tooltip
+  // Pointing at a box (or a frame) brings its arrows forward, hidden or faint; the rest of the map
+  // stays as it is, so nothing else shifts. Leaving it puts them back.
+  lightUp(e, off = false) {
+    const el = e.target.closest('.node[data-id], .frame[data-id]')
+    if (!el || (off && e.relatedTarget && el.contains(e.relatedTarget))) return
+    const svg = this.$.svg
+    for (const x of svg.querySelectorAll('.lit')) {
+      x.classList.remove('lit')
+      const line = x.querySelector('.line[data-mk]')
+      if (line) line.setAttribute('marker-end', line.dataset.mk)
+    }
+    if (off || this.classList.contains('seq')) return
+    const id = el.dataset.id
+    const lit = [...svg.querySelectorAll('.edge[data-a]')].filter((x) => x.dataset.a === id || x.dataset.b === id)
+    if (!lit.length) return
+    for (const x of lit) {
+      x.classList.add('lit')
+      const line = x.querySelector('.line')
+      if (line && !x.classList.contains('selected')) {
+        line.dataset.mk = line.getAttribute('marker-end')
+        line.setAttribute('marker-end', 'url(#mk-fg)')
+      }
+    }
+  }
+
   showTip(e) {
     const el = e.target.closest('[data-id],[data-edge]')
     if (!el || !this.m) return
