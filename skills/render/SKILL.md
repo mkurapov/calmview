@@ -23,12 +23,14 @@ Paths below are relative to this plugin's root (the folder that holds `scripts/`
 | The user wants | Command | Output |
 |---|---|---|
 | A page to open, attach or put on a wiki (default) | `node scripts/render.mjs <model> -o <out>.html` | One self-contained HTML file: viewer and model inlined, no network calls |
+| To share a feature's proposal options for review | `node scripts/render.mjs <proposals dir or *.proposal.json files> -o <out>.html` | One self-contained HTML file: the base ("Current") and each option as tabs, each option drawn as a diff. Base from `metadata.proposal.base.path`, or `--base <model>` |
 | To embed in a docs site (Docusaurus, MkDocs, Starlight, VitePress, plain HTML) | `node scripts/render.mjs <model> --component <dir>` | `calmview.js` and the model JSON in `<dir>`, plus the embed snippet printed to stdout |
 
 Options for both:
 
-- `--title "<text>"`: page title (standalone only). Default: the model's `name` plus "architecture".
+- `--title "<text>"`: page title (standalone and proposal pages). Default: the model's `name` plus "architecture".
 - `--audience <view id>`: publish one audience view only (see *Audience views*). Use it for pages written for one kind of reader: hidden nodes are left out of the output entirely, and the page has no audience picker. With `--component`, the model is written as `<name>.<view id>.architecture.json`.
+- `--step-width <px>`: how wide a flow step's text may run before it wraps in the sequence view (default 480 on pages; `step-width="…"` on `<calmview-map>`, default 270). Pages are up to 1600px wide.
 - `--theme <theme.json>`: design tokens to match a site's look, e.g. `{"accent": "#7c3aed", "font": "Inter, sans-serif", "radius": "6px", "dark": {"accent": "#a78bfa"}}`. Keys become `--calmview-<key>` CSS variables.
 
 Default output location: `<model-name>.html` next to the model, unless the user names one. Don't commit output unless asked.
@@ -71,7 +73,7 @@ For explaining the page to users, or choosing what to put in the model:
 - **Starts simple.** Opens at the top level: names and arrows only. Databases and message brokers are hidden until *Infrastructure* is on; protocol labels appear with *Protocols*.
 - **Drill-down.** Any node with `composed-of` children opens its level on click. Neighbours outside the level show faded at the edge, and connections roll up to the nearest visible node. *Expand all* shows every level at once as nested frames.
 - **Details.** Hover shows the first sentence of the description. Click shows the details panel: kind, description, interfaces, every connection, and source links built from `metadata.sources`, `metadata.repository` and `metadata.generated-from`.
-- **Flows.** *Step through a flow* lays the flow out top to bottom in order of first appearance, with message brokers as a bar alongside. Use Prev / Next or the arrow keys; the active hop is highlighted.
+- **Flows.** *Step through a flow* lays the flow out top to bottom in order of first appearance, with message brokers as a bar alongside. Use Prev / Next or the arrow keys; the active hop is highlighted. On rendered pages, in a flow taller than the window, the toolbar, lifeline heads and the phase being read stay pinned at the top and each step scrolls up to just under them. Embeds don't pin by default, since pinning over someone else's article is intrusive; add `pin-steps` to `<calmview-map>` to opt in, with `--calmview-sticky-top` (the site's sticky header height) and `--calmview-bg` (the page colour) set to match the site.
 - **Deep links.** View state lives in the URL hash (`#calmview-view=<id>&calmview-node=<id>&calmview-flow=<id>&calmview-step=<n>`), so a wiki page can link to one step of a flow.
 - **Theming.** Takes fonts and colours from the host page through `--calmview-*` CSS variables, and follows the host's light or dark mode (a `data-theme` or `dark` class on `<html>`, else the OS setting). `theme="light|dark"` on the element forces one.
 - **Externals.** Actors and external systems sit in the outer columns, callers left and called systems right. External systems have a dashed outline. A group whose parts are all external (one outside party's systems) counts as external too: it sits at the edge, and its box and frame are dashed. With arrows both ways, the arrow into the external is drawn above the one coming back.
