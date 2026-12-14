@@ -126,6 +126,12 @@ if (meta(doc).stated !== undefined && !Array.isArray(meta(doc).stated)) errors.p
 for (const f of stated) {
   if (typeof f !== 'string') errors.push('document: every metadata.stated entry must be a string')
 }
+// Audience views: step rewording is gone; depth does that job (a view's depth caps it).
+for (const v of asArray(meta(doc).views)) {
+  const vid = v?.['unique-id'] || '(no id)'
+  if (v?.steps !== undefined) warnings.push(`view ${vid}: "steps" is no longer applied; write the flow's depth-1 steps for every reader, mark the rest metadata.depth 2, and give the view "depth": 1`)
+  if (v?.depth !== undefined && !(Number.isInteger(v.depth) && v.depth > 0)) errors.push(`view ${vid}: depth must be a positive integer, got ${JSON.stringify(v.depth)}`)
+}
 const statedIds = new Set(stated.filter((f) => typeof f === 'string').map((f) => f.split(':')[0].trim()))
 // A proposal's new nodes have no code yet, so they cannot cite sources.
 const isProposal = meta(doc).basis === 'proposal'
@@ -320,32 +326,24 @@ for (const f of flows) {
   }
   const sorted = [...seqs].sort((a, b) => a - b)
   if (sorted.some((s, i) => s !== i + 1)) warnings.push(`flow ${id}: sequence-numbers are [${sorted}], expected 1..${sorted.length}`)
-  // Notes: text between steps, over the stops it concerns (metadata.notes: [{ after, over, text }]).
-  const notes = meta(f).notes
-  if (notes !== undefined && !Array.isArray(notes)) errors.push(`flow ${id}: metadata.notes must be an array`)
-  const stops = new Set()
-  for (const tr of transitions) {
-    const r = relationships.find((x) => x['unique-id'] === tr['relationship-unique-id'])
-    const c = r?.['relationship-type']?.connects
-    if (c) stops.add(c.source?.node).add(c.destination?.node)
-    const it = r?.['relationship-type']?.interacts
-    if (it) [it.actor, ...asArray(it.nodes)].forEach((n) => stops.add(n))
-  }
-  for (const [k, n] of asArray(notes).entries()) {
-    const where = `flow ${id}: note ${k + 1}`
-    if (!n || typeof n !== 'object') {
-      errors.push(`${where} must be an object { after, over, text }`)
+  // Depth: a step deeper than 1 is how the shallower step before it happens (metadata.depth: 1, 2, …).
+  let prevDepth = 0
+  let deeper = 0
+  for (const tr of [...transitions].sort((a, b) => (a['sequence-number'] ?? 0) - (b['sequence-number'] ?? 0))) {
+    const d = meta(tr).depth
+    const s = tr['sequence-number']
+    if (d !== undefined && !(Number.isInteger(d) && d > 0)) {
+      errors.push(`flow ${id}: step ${s}: metadata.depth must be a positive integer, got ${JSON.stringify(d)}`)
       continue
     }
-    if (typeof n.text !== 'string' || !n.text.trim()) errors.push(`${where} has no text`)
-    if (!Number.isInteger(n.after) || (n.after !== 0 && !seqs.includes(n.after))) errors.push(`${where}: after must be 0 or a sequence-number of the flow, got ${JSON.stringify(n.after)}`)
-    if (n.over !== undefined && !Array.isArray(n.over)) errors.push(`${where}: over must be an array of node ids`)
-    for (const o of asArray(n.over)) {
-      if (!nodes.some((x) => x['unique-id'] === o)) errors.push(`${where}: unknown node "${o}" in over`)
-      else if (!stops.has(o)) warnings.push(`${where}: "${o}" is not a stop of the flow, so the note can't be drawn over it`)
-    }
-    for (const k2 of Object.keys(n)) if (!['after', 'over', 'text'].includes(k2)) warnings.push(`${where}: unknown key "${k2}"`)
+    const depth = d ?? 1
+    if (depth > prevDepth + 1) errors.push(`flow ${id}: step ${s}: depth ${depth} after depth ${prevDepth}${prevDepth ? '' : ' (the first step)'}; depth goes up one level at a time from 1`)
+    if (depth > 1) deeper++
+    prevDepth = depth
   }
+  if (deeper && deeper === transitions.length - 1) warnings.push(`flow ${id}: every step but the first is deeper than 1, so the folded flow is one step`)
+  // Flows have no notes: a stretch left out goes in as deeper steps (metadata.depth) instead.
+  if (meta(f).notes !== undefined) warnings.push(`flow ${id}: metadata.notes is not drawn; write what it says as steps with metadata.depth 2 under the step it follows`)
   // Phases: named stretches of the flow, each from a step until the next phase (metadata.phases: [{ from, name }]).
   const phases = meta(f).phases
   if (phases !== undefined && !Array.isArray(phases)) errors.push(`flow ${id}: metadata.phases must be an array`)

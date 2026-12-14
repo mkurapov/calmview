@@ -17,4 +17,5 @@ Integrators, partner teams and developers need different amounts of the same sys
 ## Consequences
 
 - `views` and `public` are our own keys inside `metadata`, which CALM leaves free-form. Other CALM tools accept the file and ignore them, and a different renderer shows the full model.
-- Still open (see spec): moving views to a sidecar file so the model stays plain CALM, and who keeps a view's reworded flow steps in step when the flow changes.
+- Still open (see spec): moving views to a sidecar file so the model stays plain CALM.
+- Update (2026-12-14): views no longer reword flow steps (`steps`). Flow steps carry a depth instead: the depth-1 steps are written for every reader, and a view's `depth` drops the deeper ones. That closes the question of who keeps reworded steps in line with the flow. Views keep the jobs depth can't do: which nodes ship (`keep`), names and descriptions for an outside reader, and publishing without the internals.

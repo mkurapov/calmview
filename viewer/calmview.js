@@ -180,11 +180,26 @@ function parseModel(doc, opts = {}) {
         return e && { rel: e.id, desc: t.description || '', reverse: t.direction === 'destination-to-source', seq: t['sequence-number'], detail: typeof metaOf(t).detail === 'string' ? metaOf(t).detail.trim() : '', messages: messagesOf(t) }
       })
       .filter(Boolean)
-    // Notes: text between two steps that is not a step itself, such as steps left out of the flow.
-    // "after" is a sequence number; the note sits after the last step at or before it.
-    const notes = (Array.isArray(metaOf(f).notes) ? metaOf(f).notes : [])
-      .filter((n) => n && typeof n.text === 'string' && n.text && Number.isFinite(n.after))
-      .map((n) => ({ after: steps.reduce((k, s, i) => (s.seq <= n.after ? i : k), -1), over: (Array.isArray(n.over) ? n.over : []).filter((id) => N.has(id)), text: n.text }))
+    // Depth: a step with metadata.depth 2 or more is how the step before it at a lower depth happens.
+    // Depth goes up one level at a time from 1; a step's parent is the nearest one before it that is
+    // shallower. Numbers are per level, so the top-level ones stay put: 1, 2, 2.1, 2.2, 3.
+    const raw = (f.transitions || []).reduce((m, t) => m.set(t['sequence-number'], metaOf(t).depth), new Map())
+    const stack = [] // index of the open step at each depth
+    const count = [0] // steps numbered so far at each depth, under the current parent
+    for (let i = 0; i < steps.length; i++) {
+      const st = steps[i]
+      const want = Number.isInteger(raw.get(st.seq)) && raw.get(st.seq) > 0 ? raw.get(st.seq) : 1
+      st.depth = Math.min(want, stack.length + 1)
+      stack.length = st.depth - 1
+      count.length = st.depth
+      count[st.depth - 1] = (count[st.depth - 1] || 0) + 1
+      st.parent = st.depth > 1 ? stack[st.depth - 2] : -1
+      st.num = count.join('.')
+      st.kids = 0
+      st.fi = i
+      if (st.parent >= 0) steps[st.parent].kids++
+      stack.push(i)
+    }
     // Phases: named stretches of the flow, each from the first step at or after "from" until the next
     // phase. Keyed by step index; a phase left with no step of its own is dropped.
     const phases = []
@@ -196,7 +211,7 @@ function parseModel(doc, opts = {}) {
     }
     // Squash: containers drawn as one lifeline when the flow opens, for parts whose internals don't matter here.
     const squash = (Array.isArray(metaOf(f).squash) ? metaOf(f).squash : []).filter((id) => N.has(id) && N.get(id).children.length)
-    return { id: f['unique-id'], name: f.name || f['unique-id'], desc: f.description || '', steps, notes, phases, squash }
+    return { id: f['unique-id'], name: f.name || f['unique-id'], desc: f.description || '', steps, phases, squash, deep: steps.some((x) => x.depth > 1) }
   })
 
   const pathCache = new Map()
@@ -221,8 +236,10 @@ function parseModel(doc, opts = {}) {
 //     "hide": ["<node or flow id>"],            // force out
 //     "internal": { "name": "…", "description": "…" },  // what hidden nodes collapse into (false: drop them)
 //     "labels": { "<id>": "…" }, "descriptions": { "<id>": "…" },  // nodes, relationships, flows
-//     "steps": { "<flow id>": { "<sequence-number>": "…" | null | { "description": "…", "reverse": true } } } }
-//                                               // reword, drop, or flip the arrow of a flow step
+//     "depth": 1 }                              // drop flow steps deeper than this (metadata.depth)
+//
+// Flow steps aren't reworded per view: a flow's depth-1 steps are written for every reader, and a view
+// that wants only those sets depth.
 //
 // A view without "keep" is the full model. applyView returns a plain CALM document, so the rest of
 // the viewer (and anyone else) needs no knowledge of views.
@@ -232,8 +249,15 @@ function viewsOf(doc) {
   return Array.isArray(v) ? v.filter((x) => x && x['unique-id']) : []
 }
 
+// A view's depth: flow steps deeper than it go, as if never written (metadata.depth, 1 when absent).
+function capDepth(doc, max) {
+  const depth = (t) => (Number.isInteger(metaOf(t).depth) && metaOf(t).depth > 0 ? metaOf(t).depth : 1)
+  return { ...doc, flows: (doc.flows || []).map((f) => ({ ...f, transitions: (f.transitions || []).filter((t) => depth(t) <= max) })) }
+}
+
 function applyView(doc, view) {
   if (!view) return doc
+  if (Number.isInteger(view.depth) && view.depth > 0) doc = capDepth(doc, view.depth)
   if (!Array.isArray(view.keep)) return view.start ? { ...doc, metadata: { ...metaOf(doc), start: view.start } } : doc
   const m = parseModel(doc, { categories: false })
   const hide = new Set(view.hide || [])
@@ -361,41 +385,23 @@ function applyView(doc, view) {
     delete out._protocols
   }
 
-  // Flows: follow aliases, drop steps that became internal, merge repeats, apply rewording.
+  // Flows: follow aliases, drop steps that became internal, merge repeats.
   const flows = []
   for (let f of doc.flows || []) {
     if (hide.has(f['unique-id'])) continue
-    const reword = (view.steps || {})[f['unique-id']] || {}
     const ts = []
-    const renumber = new Map() // old sequence number -> the new number of the last step kept at or before it
     const before = new Map() // old sequence number -> how many steps were kept before it
     const sorted = [...(f.transitions || [])].sort((x, y) => (x['sequence-number'] ?? 0) - (y['sequence-number'] ?? 0))
     for (const tr of sorted) {
-      renumber.set(tr['sequence-number'], ts.length)
       before.set(tr['sequence-number'], ts.length)
       const rel = alias.get(tr['relationship-unique-id'])
-      const seq = String(tr['sequence-number'])
-      if (!rel || reword[seq] === null) continue
-      const w = reword[seq] && typeof reword[seq] === 'object' ? reword[seq] : { description: reword[seq] }
-      const flip = (d) => (d === 'destination-to-source' ? 'source-to-destination' : 'destination-to-source')
-      const direction = w.reverse ? flip(tr.direction) : tr.direction
+      if (!rel) continue
       const last = ts[ts.length - 1]
-      if (last && last['relationship-unique-id'] === rel && last.direction === direction) continue
-      const step = { ...tr, 'relationship-unique-id': rel, description: w.description ?? tr.description, 'sequence-number': ts.length + 1 }
-      if (direction) step.direction = direction
-      ts.push(step)
-      renumber.set(tr['sequence-number'], ts.length)
+      if (last && last['relationship-unique-id'] === rel && last.direction === tr.direction) continue
+      ts.push({ ...tr, 'relationship-unique-id': rel, 'sequence-number': ts.length + 1 })
     }
     if (!ts.length) continue
-    // Notes follow their step's new number, and lose the stops the view hides (they then span the flow).
     const fm = metaOf(f)
-    if (Array.isArray(fm.notes)) {
-      const shown = new Set(nodes.map((n) => n['unique-id']))
-      const notes = fm.notes
-        .filter((n) => n && renumber.has(n.after))
-        .map((n) => ({ ...n, after: renumber.get(n.after), over: (n.over || []).filter((id) => shown.has(id)) }))
-      f = { ...f, metadata: { ...fm, notes } }
-    }
     // Phases start at the first step kept at or after their old start; one left with no steps goes.
     if (Array.isArray(fm.phases)) {
       const phases = []
@@ -1099,7 +1105,7 @@ const MAP_MIN_SCALE = 0.6
 const NEST_PAD = 14
 const NEST_TITLE = 26
 function blockSize(n, sub) {
-  return { w: Math.max(sub.w + NEST_PAD * 2, 160, Math.round(n.name.length * 6.6) + 46), h: sub.h + NEST_PAD + NEST_TITLE, frame: true }
+  return { w: Math.max(sub.w + NEST_PAD * 2, 160, Math.round(n.name.length * 7.2) + 46), h: sub.h + NEST_PAD + NEST_TITLE, frame: true }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1263,6 +1269,7 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 :host(.seq) .node:not(.active) :is(.shape, .stack) { fill: transparent; }
 .frame rect { fill: none; stroke: var(--_border); stroke-width: 1; }
 .frame text { fill: var(--_muted); font-size: 12px; font-weight: 600; font-family: var(--_font); paint-order: stroke; stroke: var(--_surface); stroke-width: 4px; stroke-linejoin: round; }
+:host(:not(.seq)) .frame text { font-size: 13px; }
 .frame.external rect { stroke-dasharray: 4 3; }
 .frame { cursor: pointer; }
 .frame:hover rect { stroke: var(--_accent); }
@@ -1274,13 +1281,6 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .edge:hover .line { stroke: var(--_fg); opacity: 1; }
 .edge.selected .line, .edge.active .line { stroke: var(--_accent); stroke-width: 2.25; opacity: 1; }
 .edge.done .line { stroke: var(--_fg); opacity: .8; }
-/* Arrows off: an edge is hidden until a box at either end is pointed at (lit) or selected.
-   Opacity, not visibility, so lit arrows fade in and out instead of popping. */
-.edge.quiet { opacity: 0; pointer-events: none; transition: opacity .18s ease-out; }
-.edge.quiet.lit { opacity: 1; pointer-events: auto; transition-duration: .12s; }
-.edge:is(.lit, .kin):not(.selected) .line { stroke: var(--_fg); opacity: .4; stroke-width: 1.5; }
-@media (prefers-reduced-motion: reduce) { .edge.quiet { transition: none; } }
-
 .edge text { fill: var(--_muted); font-size: 11px; font-family: var(--_font); paint-order: stroke; stroke: var(--_surface); stroke-width: 4px; stroke-linejoin: round; }
 .edge.active text { fill: var(--_accent); }
 .mk path { fill: var(--_edge); }
@@ -1308,8 +1308,6 @@ button:disabled { opacity: .4; cursor: default; }
 .life { stroke: var(--_border); stroke-width: 1; stroke-dasharray: 3 4; opacity: .5; }
 .life.on { opacity: 1; } /* the two lifelines the current step runs between */
 .seq-cur { fill: var(--_tint); }
-.seq-note rect { fill: var(--_surface); stroke: var(--_border); stroke-dasharray: 4 3; }
-.seq-note text { fill: var(--_muted); font-size: 11.5px; font-family: var(--_font); stroke: none; }
 .seq-msg .hit-row { fill: transparent; stroke: none; }
 .seq-phase { cursor: pointer; }
 .seq-phase .hit-row { fill: transparent; stroke: none; }
@@ -1320,6 +1318,15 @@ button:disabled { opacity: .4; cursor: default; }
 .seq-msg .dot { fill: var(--_edge); opacity: .4; }
 /* A step label sits on a plate of the page colour, so lifelines and bands stop at the text instead of crossing it. */
 .seq-msg .plate { fill: var(--_surface); stroke: none; }
+.seq-rail { stroke: var(--_border); stroke-width: 2; }
+.seq-fold { cursor: pointer; }
+.seq-fold rect { fill: var(--_surface); stroke: var(--_edge); stroke-width: 1; opacity: 1; }
+.seq-fold text { fill: var(--_fg); font-size: 11px; font-weight: 600; font-family: var(--_font); stroke: none; }
+.seq-fold.open rect { stroke: var(--_border); }
+.seq-fold.open text { fill: var(--_muted); }
+.seq-fold:hover rect, .seq-fold:focus-visible rect { stroke: var(--_accent); }
+.seq-fold:hover text, .seq-fold:focus-visible text { fill: var(--_accent); }
+.seq-fold:focus { outline: none; }
 .seq-msg.active .plate { fill: var(--_tint); }
 .seq-msg .seq-label { fill: var(--_muted); font-size: ${FONT}px; font-family: var(--_font); stroke: none; }
 .seq-msg.todo .line { opacity: .3; }
@@ -1374,7 +1381,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   constructor() {
     super()
     this.attachShadow({ mode: 'open' })
-    this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, arrows: false, changes: true, details: true }
+    this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, changes: true, details: true, allSteps: false, unfold: new Map() }
     this.m = null
     // The direction each level had last, across models, so a new choice turns it only when needed.
     this._lastDir = new Map()
@@ -1429,7 +1436,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
             <button type="button" data-t="protocols" aria-pressed="false" title="Show protocols on connections and flow steps">Protocols</button>
             <button type="button" data-t="details" aria-pressed="true" title="Show the details side panel" hidden>Details</button>
             <button type="button" data-t="infra" aria-pressed="false" title="Show databases and message brokers">Infrastructure</button>
-            <button type="button" data-t="arrows" aria-pressed="false" title="Show every connection. Off, a box's connections show when you point at it or select it">Arrows</button>
+            <button type="button" data-t="allSteps" aria-pressed="false" title="Unfold every step, implementation included" hidden>All steps</button>
           </div>
           <span class="tdiv" aria-hidden="true"></span>
           <span class="seqnav" part="step-nav" hidden></span>
@@ -1455,8 +1462,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const b = e.target.closest('button[data-t]')
       if (!b) return
       const t = b.dataset.t
+      const fi = t === 'allSteps' ? this.curFi() : null
       this.s[t] = !this.s[t]
       if (t === 'changes') this.showChanges()
+      if (t === 'allSteps') this.goStep(fi)
       this.update()
     })
     this.$.aud.addEventListener('change', () => {
@@ -1507,17 +1516,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       this._shownStep = null
       this.update()
     })
-    this.$.svg.addEventListener('pointerover', (e) => {
-      this.showTip(e)
-      this.lightUp(e)
-    })
+    this.$.svg.addEventListener('pointerover', (e) => this.showTip(e))
     this.$.svg.addEventListener('pointermove', (e) => this.moveTip(e))
-    this.$.svg.addEventListener('pointerout', (e) => {
-      this.hideTip()
-      this.lightUp(e, true)
-    })
-    this.$.svg.addEventListener('focusin', (e) => this.lightUp(e))
-    this.$.svg.addEventListener('focusout', (e) => this.lightUp(e, true))
+    this.$.svg.addEventListener('pointerout', () => this.hideTip())
     this.$.panel.addEventListener('click', (e) => this.onPanelClick(e))
     this.initResize()
     this.addEventListener('keydown', (e) => this.onKey(e))
@@ -1788,7 +1789,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.s.node = id('calmview-node')
     const f = p.get('calmview-flow')
     this.s.flow = f && this.m.flows.some((x) => x.id === f) ? f : null
-    this.s.step = Math.max(0, (parseInt(p.get('calmview-step'), 10) || 1) - 1)
+    this.readSteps(p.get('calmview-step'), p.get('calmview-unfold'))
     // Containers opened in place on the map; without calmview-open, the opening ones. Older links
     // still work: calmview-view=<id> (a drilled-into level) opens that container and the ones around
     // it, and calmview-expand=1 (Expand all) opens every container.
@@ -1804,18 +1805,37 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.s.squash = { on: new Set(sq.filter((x) => !x.startsWith('-'))), off: new Set(sq.filter((x) => x.startsWith('-')).map((x) => x.slice(1))) }
     return true
   }
+  // The open flow's folds and current step, from a link: calmview-unfold lists the unfolded steps (or
+  // "all"); calmview-step is the step's number as shown (2.3), and unfolds the steps above it.
+  readSteps(stepParam, unfoldParam) {
+    const full = this.fullFlow()
+    this.s.step = Math.max(0, (parseInt(stepParam, 10) || 1) - 1)
+    if (!full || !full.deep) return
+    this.s.allSteps = unfoldParam === 'all'
+    const set = new Set(unfoldParam && unfoldParam !== 'all' ? unfoldParam.split(',').filter(Boolean) : [])
+    this.s.unfold.set(full.id, set)
+    const st = full.steps.find((x) => x.num === stepParam) || full.steps.find((x) => x.depth === 1 && x.num === String(this.s.step + 1))
+    if (!st) return void (this.s.step = 0)
+    if (!this.s.allSteps) for (let q = st.parent; q >= 0; q = full.steps[q].parent) set.add(full.steps[q].num)
+    this.goStep(st.fi)
+  }
   writeHash() {
     if (!this.hasAttribute('deep-links')) return
     // Keep the page's own hash parts (e.g. a heading anchor, or a proposal page's calmview-option) exactly
     // as they were; only rewrite the calmview-* keys the map owns.
-    const own = /^calmview-(audience|view|node|flow|step|expand|open|squash)(=|$)/
+    const own = /^calmview-(audience|view|node|flow|step|unfold|expand|open|squash)(=|$)/
     const keep = location.hash.slice(1).split('&').filter((part) => part && !own.test(part))
     const p = new URLSearchParams()
     if (this.s.audience && !this.getAttribute('audience')) p.set('calmview-audience', this.s.audience)
     if (this.s.node) p.set('calmview-node', this.s.node)
     if (this.s.flow) {
       p.set('calmview-flow', this.s.flow)
-      p.set('calmview-step', String(this.s.step + 1))
+      const f = this.curFlow()
+      const st = f && f.steps[this.s.step]
+      p.set('calmview-step', st ? st.num : String(this.s.step + 1))
+      const set = f && f.deep && this.s.unfold.get(f.id)
+      if (f && f.deep && this.s.allSteps) p.set('calmview-unfold', 'all')
+      else if (set && set.size) p.set('calmview-unfold', [...set].join(','))
     }
     // Written only when it differs from the opening containers; empty when the reader closed them all.
     const start = this.startOpen()
@@ -2112,6 +2132,68 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return new Set([...(flow.squash || []), ...on].filter((id) => !off.has(id) && this.m.N.has(id) && this.m.N.get(id).children.length))
   }
 
+  // Folding: a flow with depth opens with its depth-1 steps only. A step's children show when it is
+  // unfolded (kept by step number, per flow) or All steps is on. The view draws the flow returned
+  // here, with only the steps on screen and its phases moved onto them; s.step indexes it.
+  fullFlow() {
+    return (this.s.flow && this.m.flows.find((f) => f.id === this.s.flow)) || null
+  }
+  curFlow() {
+    return this.shownFlow(this.fullFlow())
+  }
+  shownFlow(full) {
+    if (!full || !full.deep) return full
+    const open = this.s.allSteps ? null : this.s.unfold.get(full.id) || new Set()
+    const shown = (st) => {
+      for (let p = st.parent; p >= 0; p = full.steps[p].parent) if (open && !open.has(full.steps[p].num)) return false
+      return true
+    }
+    const steps = full.steps.filter(shown).map((st) => ({ ...st, open: !open || open.has(st.num) }))
+    const phases = []
+    for (const p of full.phases) {
+      const a = steps.findIndex((st) => st.fi >= p.at)
+      if (a < 0 || (phases.length && a <= phases[phases.length - 1].at)) continue
+      phases.push({ ...p, at: a })
+    }
+    return { ...full, steps, phases }
+  }
+  // Makes the step at full index fi current, or the nearest step above it on screen.
+  goStep(fi) {
+    const full = this.fullFlow()
+    const f = this.curFlow()
+    if (!full || fi == null) return
+    for (let x = fi; x >= 0; x = full.steps[x].parent) {
+      const i = f.steps.findIndex((st) => st.fi === x)
+      if (i >= 0) return void (this.s.step = i)
+    }
+    this.s.step = 0
+  }
+  curFi() {
+    const f = this.curFlow()
+    return f && f.steps[this.s.step] ? f.steps[this.s.step].fi : 0
+  }
+  toggleFold(fi) {
+    const full = this.fullFlow()
+    if (!full || !full.steps[fi]) return
+    const cur = this.curFi()
+    // Folding one step with All steps on: every other step stays unfolded.
+    if (this.s.allSteps) {
+      this.s.allSteps = false
+      this.s.unfold.set(full.id, new Set(full.steps.filter((x) => x.kids).map((x) => x.num)))
+    }
+    if (!this.s.unfold.has(full.id)) this.s.unfold.set(full.id, new Set())
+    const set = this.s.unfold.get(full.id)
+    const num = full.steps[fi].num
+    // Unfolding a step makes it the current one, so stepping on walks into what it just showed.
+    // Folding keeps the current step, or moves it up to the step folded when it was inside.
+    const opening = !set.has(num)
+    if (opening) set.add(num)
+    else set.delete(num)
+    this.goStep(opening ? fi : cur)
+    this.update()
+    this.shadowRoot.querySelector(`[data-unfold="${fi}"]`)?.focus({ preventScroll: true })
+  }
+
   toggleSquash(id) {
     const flow = this.m.flows.find((f) => f.id === this.s.flow)
     if (!flow) return
@@ -2237,38 +2319,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     place(root, 0, 0)
     const W = root.w
     // Rows: the step's text sits above its arrow, wrapped to the arrow's span (at least a readable width).
-    const CH = 6.1 // average character width of note text (11.5px)
     const SCH = 6.6 // and of step text (FONT, 12.5px)
     const stepW = Math.max(120, Number(this.getAttribute('step-width')) || 270)
     let y = headTop + headH + 22
-    // A note is a box over the lifelines it names (all of them when it names none here), between rows.
-    const notes = []
-    const addNotes = (i) => {
-      for (const n of flow.notes || []) {
-        if (n.after !== i) continue
-        const xs = [...new Set(n.over.map(up))].filter((id) => cols.has(id)).flatMap((id) => [cols.get(id).x, cols.get(id).x + cols.get(id).w])
-        let x1 = xs.length ? Math.min(...xs) : 0
-        let x2 = xs.length ? Math.max(...xs) : W
-        const MIN = Math.min(W, 420)
-        if (x2 - x1 < MIN) {
-          const c = (x1 + x2) / 2
-          x1 = Math.min(Math.max(0, c - MIN / 2), W - MIN)
-          x2 = x1 + MIN
-        }
-        // All of the text: unlike a step label, a note is not cut to three lines.
-        const max = Math.floor((x2 - x1 - 20) / CH)
-        const lines = []
-        for (const w of n.text.split(/\s+/)) {
-          const cur = lines[lines.length - 1]
-          if (cur !== undefined && (cur + ' ' + w).length <= max) lines[lines.length - 1] = cur + ' ' + w
-          else lines.push(w)
-        }
-        const h = 14 + lines.length * 14
-        notes.push({ x: x1, w: x2 - x1, y: y + 6, h, lines, text: n.text })
-        y += h + 12
-      }
-    }
-    addNotes(-1)
     // A phase is a header row before its first step: its name over a rule across the whole width.
     const phases = []
     const PH = 40
@@ -2284,7 +2337,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const span = Math.abs(a.cx - b.cx)
       // At least step-width wide, so short hops still read in one or two lines; never wider than the diagram.
       const lw = Math.min(Math.max(stepW, span - 16), Math.max(270, W - 4))
-      const text = `${h.i + 1}. ${h.step.desc || `${N.get(h.from).name} → ${N.get(h.to).name}`}`
+      const text = `${h.step.num || h.i + 1}. ${h.step.desc || `${N.get(h.from).name} → ${N.get(h.to).name}`}`
       // Step text gets three lines; node names stay at two.
       const lines = wrap(text, Math.floor(lw / SCH), Math.floor(lw / SCH), 3)
       const tw = Math.max(...lines.map((l) => l.length)) * SCH
@@ -2297,9 +2350,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const broker = [h.from, h.to].find((id) => this.m.brokers.has(id))
       if (proto && broker && N.get(broker).name.toLowerCase().includes(proto.toLowerCase())) proto = ''
       const under = proto && h.from !== h.to ? 12 : 0
-      const row = { ...h, y, lines, full: text, proto, lx, ax: a.cx, bx: b.cx, h: 12 + lines.length * LINE + (h.from === h.to ? 28 : 14) + under }
+      // A step with steps under it: folded, its arrow is drawn doubled with a count at its end.
+      const fold = h.step.kids ? { open: !!h.step.open, n: h.step.kids } : null
+      const row = { ...h, y, lines, fold, full: text, proto, lx, ax: a.cx, bx: b.cx, h: 12 + lines.length * LINE + (h.from === h.to ? 28 : 14) + under }
       y += row.h
-      addNotes(h.i)
       return row
     })
     const bottom = y + 8
@@ -2311,7 +2365,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     }
     const gap = HEAD_GAP
     const H = bottom
-    return { kind: 'seq', ids: [...cols.keys()], cols, sizes, frames, framed, squashed: new Set([...cols.keys()].filter((id) => sq.has(id))), rows, notes, phases, hops, headTop, headH, gap, bottom, W, H }
+    return { kind: 'seq', ids: [...cols.keys()], cols, sizes, frames, framed, squashed: new Set([...cols.keys()].filter((id) => sq.has(id))), rows, phases, hops, headTop, headH, gap, bottom, W, H }
   }
 
   renderSeq(view, flow) {
@@ -2364,23 +2418,24 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const label = n.name + (squashed ? ', squashed; press to show its parts' : '') + (nd ? `, ${DIFF_WORDS[nd]}` : '')
       heads.push(`<g class="${cls}" data-id="${esc(id)}"${sqa} aria-label="${esc(label)}">${squashed ? `<title>${esc(n.name)}: click to show its parts</title>` : ''}${shape(n, b, squashed, this.m.brokers.has(id))}${text(n, b, z.lines)}${nd ? badge(nd, b) : ''}</g>`)
     }
-    // Notes, over the lifelines they cover.
-    for (const n of view.notes) {
-      const tx = n.x + n.w / 2
-      const label = n.lines.map((l, k) => `<tspan x="${r1(tx)}" y="${r1(n.y + 18 + k * 14)}">${esc(l)}</tspan>`).join('')
-      out.push(`<g class="seq-note" role="note" aria-label="${esc(n.text)}"><title>${esc(n.text)}</title><rect x="${r1(n.x)}" y="${r1(n.y)}" width="${r1(n.w)}" height="${r1(n.h)}" rx="6"/><text text-anchor="middle">${label}</text></g>`)
-    }
     // Phase headers: a plain heading; the one the current step is in is drawn in accent.
     for (const p of view.phases) {
       const cur = s.step >= p.at && s.step < p.end
       const base = p.y + p.h - 12
-      out.push(`<g class="seq-phase${cur ? ' current' : ''}" data-step="${p.at}" data-phase="1" role="heading" aria-level="3" aria-label="${esc(`Phase: ${p.name}, steps ${p.at + 1} to ${p.end}`)}"><rect class="hit-row" x="${-pad / 2}" y="${r1(p.y)}" width="${r1(view.W + pad)}" height="${r1(p.h)}"/><text x="0" y="${r1(base)}">${esc(p.name)}</text></g>`)
+      out.push(`<g class="seq-phase${cur ? ' current' : ''}" data-step="${p.at}" data-phase="1" role="heading" aria-level="3" aria-label="${esc(`Phase: ${p.name}, steps ${view.rows[p.at].step.num} to ${view.rows[p.end - 1].step.num}`)}"><rect class="hit-row" x="${-pad / 2}" y="${r1(p.y)}" width="${r1(view.W + pad)}" height="${r1(p.h)}"/><text x="0" y="${r1(base)}">${esc(p.name)}</text></g>`)
+    }
+    // Steps under another step: a rail down the left edge beside them, one more per level.
+    for (const r of view.rows) {
+      for (let d = 2; d <= (r.step.depth || 1); d++) {
+        const x = -pad + 2 + (d - 2) * 4
+        out.push(`<line class="seq-rail" x1="${r1(x)}" y1="${r1(r.y)}" x2="${r1(x)}" y2="${r1(r.y + r.h)}"/>`)
+      }
     }
     // Messages.
     for (const r of view.rows) {
       const ay = r.y + r.h - 12 - (r.proto && r.from !== r.to ? 12 : 0)
       const async = this.m.brokers.has(r.from) || this.m.brokers.has(r.to)
-      let cls = 'edge seq-msg' + (async ? ' async' : '')
+      let cls = 'edge seq-msg' + (async ? ' async' : '') + ((r.step.depth || 1) > 1 ? ' deep' : '')
       let marker = 'mk'
       if (r.i === s.step) {
         cls += ' active'
@@ -2395,12 +2450,27 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
           : `M${r1(r.ax + (r.bx > r.ax ? 2 : -2))},${r1(ay)} H${r1(r.bx)}`
       const ty = r.y + 17
       const label = r.lines.map((l, k) => `<tspan x="${r1(r.lx)}" y="${r1(ty + k * LINE)}">${esc(l)}</tspan>`).join('')
+      // Folded: a second line just above the arrow, stopping short of its head, so the arrow reads as a
+      // stack (as a squashed container's head does); a badge past the arrowhead says how many steps
+      // it holds and unfolds them. Unfolded, the arrow is single and the badge reads −.
+      let fold = ''
+      if (r.fold) {
+        const self = r.from === r.to
+        const right = self || r.bx > r.ax
+        const twin = !r.fold.open && !self ? `<path class="line twin" d="M${r1(r.ax + (right ? 2 : -2))},${r1(ay - 4)} H${r1(r.bx + (right ? -8 : 8))}"/>` : ''
+        const txt = r.fold.open ? '−' : String(r.fold.n)
+        const bw = 12 + txt.length * 6.5
+        const bx = self ? r.ax + 38 : right ? r.bx + 8 : r.bx - 8 - bw
+        const by = (self ? ay - 10 : ay) - 8
+        const what = `${r.fold.open ? 'Hide' : 'Show'} the ${r.fold.n} step${r.fold.n > 1 ? 's' : ''} under step ${r.step.num}`
+        fold = `${twin}<g class="seq-fold${r.fold.open ? ' open' : ''}" data-unfold="${r.step.fi}" tabindex="0" role="button" aria-expanded="${r.fold.open}" aria-label="${esc(what)}"><title>${esc(what)}</title><rect x="${r1(bx)}" y="${r1(by)}" width="${r1(bw)}" height="16" rx="8"/><text x="${r1(bx + bw / 2)}" y="${r1(by + 12)}" text-anchor="middle">${txt}</text></g>`
+      }
       // The plate's size is estimated here and fitted to the drawn text below.
       const tw = Math.max(...r.lines.map((l) => l.length)) * 6.6
       out.push(`<g class="${cls}" data-step="${r.i}" tabindex="-1" aria-label="${esc(r.lines.join(' '))}">
         <title>${esc(r.full)}</title><rect class="hit-row" x="${-pad / 2}" y="${r1(r.y)}" width="${r1(view.W + pad)}" height="${r1(r.h)}"/>
         <rect class="plate" x="${r1(r.lx - tw / 2 - PLATE)}" y="${r1(ty - 11 - PLATE / 2)}" width="${r1(tw + PLATE * 2)}" height="${r1(r.lines.length * LINE + PLATE)}" rx="4"/>
-        <path class="line" d="${trimEnd(d, MK_TRIM)}" marker-end="url(#${marker})"/>
+        <path class="line" d="${trimEnd(d, MK_TRIM)}" marker-end="url(#${marker})"/>${fold}
         ${r.from === r.to ? '' : `<circle class="dot" cx="${r1(r.ax)}" cy="${r1(ay)}" r="2.5"/>`}
         <text class="seq-label" text-anchor="middle">${label}</text>${r.proto ? (r.from === r.to ? `<text class="seq-proto" x="${r1(r.ax + 38)}" y="${r1(ay - 6)}">${esc(r.proto)}</text>` : `<text class="seq-proto" x="${r1((r.ax + r.bx) / 2)}" y="${r1(ay + 14)}" text-anchor="middle">${esc(r.proto)}</text>`) : ''}</g>`)
     }
@@ -2437,7 +2507,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const s = this.s
     for (const b of this.$.tools.querySelectorAll('button[data-t]')) b.setAttribute('aria-pressed', String(!!s[b.dataset.t]))
     this.$.flows.value = s.flow || ''
-    const flow = s.flow && this.m.flows.find((f) => f.id === s.flow)
+    const full = this.fullFlow()
+    const flow = this.shownFlow(full)
     if (flow) s.step = Math.min(Math.max(0, s.step), flow.steps.length - 1)
 
     this.renderTitle(flow)
@@ -2447,11 +2518,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.view = view
     // A flow draws every stop it uses, so Infrastructure does nothing there and doesn't show.
     this.$.tools.querySelector('button[data-t="infra"]').hidden = !!flow
-    this.$.tools.querySelector('button[data-t="arrows"]').hidden = !!flow
     // Details only shows where there is a side panel to hide: a flow whose steps have details, or
     // a proposal's map, whose panel sums up the option.
     const det = this.$.tools.querySelector('button[data-t="details"]')
-    det.hidden = flow ? !flow.steps.some(hasDetails) : !this._diff
+    det.hidden = flow ? !full.steps.some(hasDetails) : !this._diff
+    this.$.tools.querySelector('button[data-t="allSteps"]').hidden = !(flow && flow.deep)
     det.title = flow ? "Show the current step's details in a side panel: what it sends" : 'Show the side panel that sums up this option'
     if (seq) this.renderSeq(view, flow)
     else this.renderSvg(view)
@@ -2532,8 +2603,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.seqnav.hidden = !flow
     this.$.exit.tabIndex = flow ? 0 : -1
     if (flow) {
-      const total = flow.steps.length
-      this.$.seqnav.innerHTML = `<button type="button" data-go="__prev" ${this.s.step === 0 ? 'disabled' : ''} aria-label="Previous step">←</button><span aria-live="polite">${this.s.step + 1} / ${total}</span><button type="button" data-go="__next" ${this.s.step >= total - 1 ? 'disabled' : ''} aria-label="Next step">→</button>`
+      // With depth: the current step's number (2.3) out of the depth-1 steps.
+      const total = flow.steps.filter((st) => st.depth === 1).length
+      const last = flow.steps.length
+      const cur = flow.steps[this.s.step]
+      this.$.seqnav.innerHTML = `<button type="button" data-go="__prev" ${this.s.step === 0 ? 'disabled' : ''} aria-label="Previous step">←</button><span aria-live="polite">${cur ? cur.num : this.s.step + 1} / ${total}</span><button type="button" data-go="__next" ${this.s.step >= last - 1 ? 'disabled' : ''} aria-label="Next step">→</button>`
       // The flow's name, in full: the picker cuts long names short.
       this.$.title.innerHTML = `<span class="here">${esc(flow.name)}</span>`
       this.$.ctx.textContent = firstSentence(flow.desc, 220)
@@ -2555,9 +2629,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // Highlight sets
     const sel = s.node
     const selEdge = s.edge
-    // A selected connection keeps the others between the same two boxes on show (the reply, say).
-    const selLink = selEdge && view.links.find((l) => l.key === selEdge)
-    const pairOf = (l) => !!selLink && [l.a, l.b].every((x) => x === selLink.a || x === selLink.b)
     const neighbours = new Set()
     if (sel) {
       for (const l of view.links) {
@@ -2646,17 +2717,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (selEdge === l.key || (sel && (l.a === sel || l.b === sel))) {
         cls += ' selected'
         marker = 'mk-accent'
-      } else if (pairOf(l)) {
-        cls += ' kin'
-        marker = 'mk-fg'
-      } else if (!s.arrows && !(ed && this.diff && s.changes)) cls += ' quiet'
-      // Arrows not touching the selection keep their resting look; the selected ones stand out on their own.
-      // With Arrows off they are hidden (quiet) until a box at either end is pointed at; what a proposal
-      // changes stays drawn, since that is what its map is for.
+      } // Arrows not touching the selection keep their resting look; the selected ones stand out on their own.
       let label = s.protocols ? protocolLabel(l.edges) : ''
       if (label && !fits(g.mx, g.my - 4, label.length * 6.2)) label = ''
       const names = `${N.get(l.a).name} to ${N.get(l.b).name}`
-      out.push(`<g class="${cls}" data-edge="${esc(l.key)}" data-a="${esc(l.a)}" data-b="${esc(l.b)}" tabindex="-1" aria-label="${esc(names)}">
+      out.push(`<g class="${cls}" data-edge="${esc(l.key)}" tabindex="-1" aria-label="${esc(names)}">
         <path class="hit" d="${g.d}"/><path class="line" d="${trimEnd(g.d, MK_TRIM)}" marker-end="url(#${marker})"/>
         ${label ? `<text x="${r1(g.mx)}" y="${r1(g.my - 4)}" text-anchor="middle">${esc(label)}</text>` : ''}</g>`)
     }
@@ -2862,7 +2927,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     p.classList.toggle('steps', seq)
     let html = ''
     if (seq) {
-      if (this.s.details && flow && flow.steps.some(hasDetails)) html = this.stepPanel(flow)
+      if (this.s.details && flow && this.fullFlow().steps.some(hasDetails)) html = this.stepPanel(flow)
     } else if (this.s.node && this.m.N.has(this.s.node)) html = this.nodePanel(this.m.N.get(this.s.node))
     else {
       const l = this.s.edge && view.links.find((x) => x.key === this.s.edge)
@@ -2883,7 +2948,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const st = flow.steps[this.s.step]
     // Headed by the step's number, so the panel names the step it describes; its label and its two ends
     // are already on screen (the highlighted row and lifeline heads), so the rest says only what they leave out.
-    const parts = [`<div class="phead"><h3>Step ${this.s.step + 1}</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">×</button></div>`]
+    const parts = [`<div class="phead"><h3>Step ${st.num}</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">×</button></div>`]
     for (const para of st.detail.split(/\n\s*\n/).filter((x) => x.trim())) parts.push(`<p>${inlineCode(para)}</p>`)
     if (!hasDetails(st)) parts.push(`<p class="muted">No details for this step.</p>`)
     for (const msg of st.messages) {
@@ -3109,6 +3174,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         this.toggleSquash(sqEl.dataset.squash)
         return
       }
+      const foldEl = e.target.closest('[data-unfold]')
+      if (foldEl) return this.toggleFold(parseInt(foldEl.dataset.unfold, 10))
       const rowEl = e.target.closest('[data-step]')
       if (rowEl) {
         s.step = parseInt(rowEl.dataset.step, 10)
@@ -3197,31 +3264,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   }
 
   // ---- tooltip
-  // Pointing at a box (or a frame) brings its arrows forward, hidden or faint; the rest of the map
-  // stays as it is, so nothing else shifts. Leaving it puts them back.
-  lightUp(e, off = false) {
-    const el = e.target.closest('.node[data-id], .frame[data-id]')
-    if (!el || (off && e.relatedTarget && el.contains(e.relatedTarget))) return
-    const svg = this.$.svg
-    for (const x of svg.querySelectorAll('.lit')) {
-      x.classList.remove('lit')
-      const line = x.querySelector('.line[data-mk]')
-      if (line) line.setAttribute('marker-end', line.dataset.mk)
-    }
-    if (off || this.classList.contains('seq')) return
-    const id = el.dataset.id
-    const lit = [...svg.querySelectorAll('.edge[data-a]')].filter((x) => x.dataset.a === id || x.dataset.b === id)
-    if (!lit.length) return
-    for (const x of lit) {
-      x.classList.add('lit')
-      const line = x.querySelector('.line')
-      if (line && !x.classList.contains('selected')) {
-        line.dataset.mk = line.getAttribute('marker-end')
-        line.setAttribute('marker-end', 'url(#mk-fg)')
-      }
-    }
-  }
-
   showTip(e) {
     const el = e.target.closest('[data-id],[data-edge]')
     if (!el || !this.m) return

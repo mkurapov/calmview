@@ -58,11 +58,11 @@ One model, several readers. Someone calling the system from outside needs its pu
     "internal": { "name": "<system> internals", "description": "…" },
     "labels": { "<node id>": "<shorter name>" },
     "descriptions": { "<node, relationship, flow or model id>": "…" },
-    "steps": { "<flow id>": { "<sequence-number>": "new text" } } }
+    "depth": 1 }
 ]
 ```
 
-`hide` (node or flow ids) forces items out; `"internal": false` drops hidden nodes instead of combining them. A step value of `null` drops that step; `{"description": "…", "reverse": true}` also flips its arrow. In a view, flow steps between hidden nodes disappear and repeats merge, so an outside reader steps through only the calls that cross the boundary. Steps that now connect to the internal node usually need rewording: their original text names internal services.
+`hide` (node or flow ids) forces items out; `"internal": false` drops hidden nodes instead of combining them. In a view, flow steps between hidden nodes disappear and repeats merge, so an outside reader steps through only the calls that cross the boundary. Views don't reword steps: write each flow's depth-1 steps so they read for every audience ("Rhyza reserves the funds and prepares the ILP payment", not "Admin API calls the Payments API"), mark the implementation under them `"metadata": { "depth": 2 }`, and give the outside view `"depth": 1`.
 
 The viewer shows an audience picker when the model has views, and keeps the choice in the URL (`calmview-audience=<id>`). `audience="<id>"` on `<calmview-map>` pins one view and hides the picker, but the full model is still in the page; use `--audience` when readers must not see the internals. `view="<node id>"` on `<calmview-map>` opens one embed with that container (and the ones around it) open in place, overriding `metadata.start` and the view's `start`.
 
