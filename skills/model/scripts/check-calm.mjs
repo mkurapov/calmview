@@ -24,6 +24,7 @@ const NODE_TYPES = ['actor', 'ecosystem', 'system', 'service', 'database', 'netw
 const PROTOCOLS = ['HTTP', 'HTTPS', 'FTP', 'SFTP', 'JDBC', 'WebSocket', 'SocketIO', 'LDAP', 'AMQP', 'TLS', 'mTLS', 'TCP']
 const DIRECTIONS = ['source-to-destination', 'destination-to-source']
 const SCHEMA = 'https://calm.finos.org/release/1.3/meta/calm.json'
+const MESSAGE_KEYS = ['name', 'format', 'description', 'doc', 'example']
 const FLOW_KEYS = ['unique-id', 'name', 'description', 'transitions', 'requirement-url', 'controls', 'metadata']
 const KINDS = ['worker', 'cron', 'function', 'module', 'library', 'domain']
 const DETAIL_KEYS = ['detailed-architecture', 'required-pattern']
@@ -298,6 +299,23 @@ for (const f of flows) {
     else seqs.push(s)
     if (tr.direction && !DIRECTIONS.includes(tr.direction)) errors.push(`flow ${id}: invalid direction "${tr.direction}"`)
     if (!tr.description) errors.push(`flow ${id}: step ${s} has no description (required in CALM 1.3)`)
+    // Detail: the longer account a short step label leaves out (metadata.detail: string).
+    const detail = meta(tr).detail
+    if (detail !== undefined && (typeof detail !== 'string' || !detail.trim())) errors.push(`flow ${id}: step ${s}: metadata.detail must be non-empty text`)
+    // Messages: what the step sends (metadata.messages: [{ name, format, description, doc, example }]).
+    const msgs = meta(tr).messages
+    if (msgs !== undefined && !Array.isArray(msgs)) errors.push(`flow ${id}: step ${s}: metadata.messages must be an array`)
+    for (const [k, msg] of asArray(msgs).entries()) {
+      const where = `flow ${id}: step ${s}: message ${k + 1}`
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+        errors.push(`${where} must be an object { name, format, description, doc, example }`)
+        continue
+      }
+      if (typeof msg.name !== 'string' || !msg.name.trim()) errors.push(`${where} has no name`)
+      for (const k2 of ['format', 'description', 'doc']) if (msg[k2] !== undefined && typeof msg[k2] !== 'string') errors.push(`${where}: ${k2} must be a string`)
+      for (const k2 of Object.keys(msg)) if (!MESSAGE_KEYS.includes(k2)) warnings.push(`${where}: unknown key "${k2}"`)
+      if (msg.example === undefined && !msg.description) warnings.push(`${where} has neither an example nor a description`)
+    }
   }
   const sorted = [...seqs].sort((a, b) => a - b)
   if (sorted.some((s, i) => s !== i + 1)) warnings.push(`flow ${id}: sequence-numbers are [${sorted}], expected 1..${sorted.length}`)

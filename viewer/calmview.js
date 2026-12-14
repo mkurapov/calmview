@@ -13,7 +13,7 @@
 // Styling: CSS custom properties --calmview-font, --calmview-fg, --calmview-muted, --calmview-bg, --calmview-surface,
 // --calmview-border, --calmview-edge, --calmview-accent, --calmview-radius, --calmview-sticky-top (with pin-steps:
 // where the pinned toolbar and heads stop, below a host page's own sticky header);
-// ::part(toolbar|breadcrumbs|audience-select|flow-select|toggles|canvas|panel|context).
+// ::part(toolbar|breadcrumbs|audience-select|flow-select|flow-exit|step-nav|toggles|canvas|panel|context).
 
 const BROKER_RE = /kafka|nats|mqtt|rabbit|amqp|pub\/?sub|sqs|sns|eventbridge|kinesis|event ?hub|service ?bus/i
 const INFRA_TYPES = new Set(['database', 'network', 'data-asset'])
@@ -28,6 +28,30 @@ function metaOf(x) {
   if (Array.isArray(m)) return Object.assign({}, ...m.filter((e) => e && typeof e === 'object'))
   return m && typeof m === 'object' ? m : {}
 }
+
+// What a flow step carries (metadata.messages on a transition): the requests, responses or documents
+// sent over it, each { name, format?, description?, doc?, example? }. A bare object counts as a list of one.
+function messagesOf(t) {
+  const raw = metaOf(t).messages
+  return (Array.isArray(raw) ? raw : raw ? [raw] : [])
+    .filter((m) => m && typeof m === 'object' && typeof m.name === 'string' && m.name)
+    .map((m) => ({ name: m.name, format: typeof m.format === 'string' ? m.format : '', description: typeof m.description === 'string' ? m.description : '', doc: typeof m.doc === 'string' ? m.doc : '', example: m.example }))
+}
+
+// A message example as indented JSON (a string stays as written), with keys, strings and literals marked.
+function codeBlock(v) {
+  const text = typeof v === 'string' ? v : JSON.stringify(v, null, 2)
+  if (typeof v === 'string') return esc(text)
+  return esc(text).replace(/(&quot;(?:\\&quot;|\\.|[^&\\]|&(?!quot;))*?&quot;)(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g, (m, str, colon, lit, num) =>
+    str ? `<span class="${colon ? 'jk' : 'js'}">${str}</span>${colon || ''}` : `<span class="jl">${lit || num}</span>`,
+  )
+}
+
+// A flow step has details when it says more than its label: a longer account, or what it sends.
+const hasDetails = (st) => !!(st.detail || st.messages.length)
+
+// Plain text with `code` spans, as a step's detail is written.
+const inlineCode = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>')
 
 function firstSentence(s, max = 160) {
   const t = String(s || '').trim()
@@ -127,7 +151,7 @@ function parseModel(doc) {
       // A step names a relationship; an interacts relationship becomes one edge per node, so take its first.
       .map((t) => {
         const e = edges.find((x) => x.relId === t['relationship-unique-id'])
-        return e && { rel: e.id, desc: t.description || '', reverse: t.direction === 'destination-to-source', seq: t['sequence-number'] }
+        return e && { rel: e.id, desc: t.description || '', reverse: t.direction === 'destination-to-source', seq: t['sequence-number'], detail: typeof metaOf(t).detail === 'string' ? metaOf(t).detail.trim() : '', messages: messagesOf(t) }
       })
       .filter(Boolean)
     // Notes: text between two steps that is not a step itself, such as steps left out of the flow.
@@ -1077,12 +1101,24 @@ a { color: var(--_accent); }
 .crumbs .here { font-weight: 600; padding: 2px 4px; }
 /* Items keep their padding for the hit area; pull the first back so its text lines up with the edge. */
 .crumbs > :first-child { margin-left: -4px; }
-.tools { flex: 0 1 auto; display: flex; flex-wrap: wrap; gap: 6px; }
+/* The flow picker ends the tools at a fixed width, with a slot after it kept for the exit button,
+   so it sits in the same place whether a flow is open or not. In a flow the two join into one
+   control that names the flow and offers the way out; they stay two controls underneath. */
+.tools .pick { display: flex; }
+.tools .pick[hidden] { display: none; }
+.tools select.flows { width: 230px; max-width: none; }
+.tools .exit { width: 28px; padding: 0; visibility: hidden; color: var(--_muted); font-size: 16px; line-height: 1; }
+:host(.seq) .tools select.flows { font-weight: 600; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+:host(.seq) .tools .exit { visibility: visible; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+:host(.seq) .tools .exit:hover { color: var(--_fg); }
+.tools { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tools select { max-width: 230px; }
-/* View toggles: one click each, but borderless so they read as one quiet group beside the pickers. */
-.toggles { display: flex; flex-wrap: wrap; gap: 2px; }
-.toggles button { border-color: transparent; background: none; color: var(--_muted); }
-.toggles button:hover:not(:disabled) { border-color: transparent; color: var(--_fg); background: color-mix(in srgb, var(--_fg) 5%, transparent); }
+/* View toggles: one click each, borderless inside a faint tray, so they read as one set of display
+   options apart from the flow controls after the divider. */
+.toggles { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--_radius); background: color-mix(in srgb, var(--_fg) 5%, transparent); }
+.toggles button { border-color: transparent; background: none; color: var(--_muted); padding: 1px 8px; }
+.toggles button:hover:not(:disabled) { border-color: transparent; color: var(--_fg); background: var(--_surface); }
+.tdiv { width: 1px; height: 18px; background: var(--_border); margin: 0 2px; }
 .toggles button[aria-pressed='true'] { color: var(--_accent); background: var(--_tint); }
 .context { color: var(--_muted); font-size: 13px; margin: 0 0 8px; max-width: 72ch; }
 .body { display: flex; gap: 16px; align-items: flex-start; }
@@ -1115,6 +1151,21 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .panel p { margin: 0 0 8px; }
 .panel ul, .panel ol { margin: 0; padding-left: 18px; }
 .panel li { margin: 2px 0; }
+/* A flow's step details panel: wider, for code, and pinned beside a long flow as it scrolls. */
+.panel.steps { flex-basis: 400px; max-width: 400px; }
+:host(.long) .panel.steps { position: sticky; top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + var(--_ctx-h, 0px) + 8px); max-height: calc(100vh - var(--calmview-sticky-top, 0px) - var(--_bar-h, 44px) - var(--_ctx-h, 0px) - 24px); }
+:host(.narrow) .panel.steps { flex-basis: auto; max-width: none; }
+.panel .step-text { font-weight: 600; }
+.panel p code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: color-mix(in srgb, var(--_fg) 6%, transparent); border-radius: 4px; padding: 0 3px; }
+.msg { border-top: 1px solid var(--_border); margin-top: 12px; }
+.msg h4 { margin-top: 10px; }
+.msg-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.msg-meta .chip { margin: 0; }
+.msg-meta a { color: var(--_accent); font-size: 12.5px; }
+.code { margin: 6px 0 0; padding: 8px 10px; background: color-mix(in srgb, var(--_fg) 4%, transparent); border-radius: 6px; overflow-x: auto; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--_fg); }
+.code .jk { color: var(--_accent); }
+.code .js { color: color-mix(in srgb, var(--_fg) 70%, #16a34a); }
+.code .jl { color: color-mix(in srgb, var(--_fg) 60%, #c2410c); }
 .chip { display: inline-block; font-size: 11.5px; border: 1px solid var(--_border); border-radius: 999px; padding: 0 8px; color: var(--_muted); margin: 0 4px 6px 0; }
 .muted { color: var(--_muted); }
 .phead { position: sticky; top: -12px; z-index: 1; display: flex; align-items: flex-start; gap: 8px; margin: -12px -14px 4px; padding: 12px 14px 4px; background: var(--_surface); border-radius: calc(var(--_radius) - 1px) calc(var(--_radius) - 1px) 0 0; }
@@ -1159,8 +1210,9 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .mk path { fill: var(--_edge); }
 .mk.mk-accent path { fill: var(--_accent); }
 .mk.mk-fg path { fill: var(--_fg); }
-.crumbs .seqnav { display: inline-flex; align-items: center; gap: 6px; margin: 0 4px 0 8px; color: var(--_muted); font-size: 13px; font-variant-numeric: tabular-nums; }
-.crumbs .seqnav button { border: 1px solid var(--_border); color: var(--_fg); padding: 1px 8px; }
+.seqnav[hidden] { display: none; }
+.seqnav { display: inline-flex; align-items: center; gap: 6px; margin: 0 2px 0 6px; color: var(--_muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.seqnav button { border: 1px solid var(--_border); color: var(--_fg); padding: 1px 8px; }
 button:disabled { opacity: .4; cursor: default; }
 .band rect { fill: color-mix(in srgb, var(--_fg) 2.5%, transparent); }
 :host(.seq) .band rect { fill: none; }
@@ -1241,7 +1293,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   constructor() {
     super()
     this.attachShadow({ mode: 'open' })
-    this.s = { audience: null, view: null, node: null, edge: null, flow: null, step: 0, expand: false, squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, supporting: false, changes: true }
+    this.s = { audience: null, view: null, node: null, edge: null, flow: null, step: 0, expand: false, squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, supporting: false, changes: true, details: true }
     this.m = null
   }
 
@@ -1289,14 +1341,17 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         <nav class="crumbs" part="breadcrumbs" aria-label="Level"></nav>
         <div class="tools">
           <select class="aud" part="audience-select" aria-label="Audience" title="Who this view is for" hidden></select>
-          <select class="flows" part="flow-select" aria-label="Step through a flow"></select>
           <div class="toggles" part="toggles" role="group" aria-label="Show on the diagram">
             <button type="button" data-t="changes" aria-pressed="true" title="Mark what this option adds, changes and removes" hidden>Changes</button>
             <button type="button" data-t="protocols" aria-pressed="false" title="Show protocols on connections and flow steps">Protocols</button>
+            <button type="button" data-t="details" aria-pressed="true" title="Show the current step's details in a side panel: what it sends" hidden>Details</button>
             <button type="button" data-t="infra" aria-pressed="false" title="Show databases and message brokers">Infrastructure</button>
             <button type="button" data-t="supporting" aria-pressed="false" title="Show supporting services: telemetry, analytics, alerting, notifications" hidden>Supporting</button>
             <button type="button" data-t="expand" aria-pressed="false" title="Show every level at once">Expand all</button>
           </div>
+          <span class="tdiv" aria-hidden="true"></span>
+          <span class="seqnav" part="step-nav" hidden></span>
+          <span class="pick"><select class="flows" part="flow-select" aria-label="Step through a flow"></select><button type="button" class="exit" part="flow-exit" data-go="__exit-flow" aria-label="Exit flow" title="Exit flow (Esc)" tabindex="-1">×</button></span>
         </div>
       </div>
       <p class="context" part="context"></p>
@@ -1309,9 +1364,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         <aside class="panel" part="panel" hidden></aside>
       </div>`
     const $ = (q) => this.shadowRoot.querySelector(q)
-    this.$ = { bar: $('.bar'), crumbs: $('.crumbs'), flows: $('.flows'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), tip: $('.tip'), tools: $('.tools') }
+    this.$ = { bar: $('.bar'), crumbs: $('.crumbs'), seqnav: $('.seqnav'), pick: $('.pick'), exit: $('.exit'), flows: $('.flows'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), tip: $('.tip'), tools: $('.tools') }
 
     this.$.tools.addEventListener('click', (e) => {
+      if (e.target.closest('button[data-go]')) return this.onGo(e)
       const b = e.target.closest('button[data-t]')
       if (!b) return
       const t = b.dataset.t
@@ -1334,16 +1390,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       this.s.node = this.s.edge = null
       this.update()
     })
-    this.$.crumbs.addEventListener('click', (e) => {
-      const b = e.target.closest('button[data-go]')
-      if (!b) return
-      const go = b.dataset.go
-      if (go === '__exit-flow') this.s.flow = null
-      else if (go === '__prev') this.s.step--
-      else if (go === '__next') this.s.step++
-      else this.goTo(go || null)
-      this.update()
-    })
+    this.$.crumbs.addEventListener('click', (e) => this.onGo(e))
     this.$.svg.addEventListener('click', (e) => this.onCanvasClick(e))
     this.$.svg.addEventListener('keydown', (e) => {
       if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-id],[data-edge],[data-step]')) {
@@ -1554,7 +1601,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     Object.assign(this.s, { view: this.startView(), node: null, edge: null, flow: null, step: 0, expand: false })
     this.$.flows.innerHTML =
       `<option value="">Step through a flow…</option>` + this.m.flows.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')
-    this.$.flows.hidden = !this.m.flows.length
+    this.$.pick.hidden = !this.m.flows.length
   }
 
   // The Changes toggle: with it off, a proposal draws as the system it would build, without
@@ -1572,7 +1619,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (s.flow && !this.m.flows.some((f) => f.id === s.flow)) s.flow = null
     this.$.flows.innerHTML =
       `<option value="">Step through a flow…</option>` + this.m.flows.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')
-    this.$.flows.hidden = !this.m.flows.length
+    this.$.pick.hidden = !this.m.flows.length
     this.$.flows.value = s.flow || ''
   }
 
@@ -1677,6 +1724,21 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       try {
         history.replaceState(history.state, '', url)
       } catch {}
+  }
+
+  // Crumbs, the step arrows and the exit button. A crumb leaves an open flow for that level.
+  onGo(e) {
+    const b = e.target.closest('button[data-go]')
+    if (!b) return
+    const go = b.dataset.go
+    if (go === '__exit-flow') this.s.flow = null
+    else if (go === '__prev') this.s.step--
+    else if (go === '__next') this.s.step++
+    else {
+      this.s.flow = null
+      this.goTo(go || null)
+    }
+    this.update()
   }
 
   goTo(view) {
@@ -2295,12 +2357,16 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // supporting services on screen to collapse again. Flows always show what they use.
     const sup = this.$.tools.querySelector('button[data-t="supporting"]')
     // Expand all has no stub, so there the toggle is the only way to show them.
-    // Infrastructure stays put; a flow draws every stop it uses, so there it does nothing.
-    this.$.tools.querySelector('button[data-t="infra"]').disabled = !!flow
+    // A flow draws every stop it uses, so Infrastructure does nothing there, and Expand all would
+    // leave the flow: neither shows while one is open.
+    this.$.tools.querySelector('button[data-t="infra"]').hidden = !!flow
+    this.$.tools.querySelector('button[data-t="expand"]').hidden = !!flow
+    // Details only shows in a flow whose steps have some.
+    this.$.tools.querySelector('button[data-t="details"]').hidden = !(flow && flow.steps.some(hasDetails))
     sup.hidden = !!flow || this.supCount() < 2 || (view.kind === 'level' && !view.ids.includes(STUB) && !(s.supporting && this.wouldStub()))
     if (seq) this.renderSeq(view, flow)
     else this.renderSvg(view)
-    this.renderPanel(view)
+    this.renderPanel(view, flow)
     this.fit()
     // Keep the current step on screen when stepping through a tall sequence, and bring it there when
     // a link or the URL hash opens the flow at a later step.
@@ -2354,13 +2420,15 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
   renderCrumbs(flow) {
     const { N } = this.m
+    // The flow picker keeps its place at the end of the tools in both views; in a flow the step
+    // arrows open before it and the exit button fills the slot kept for it after it.
+    this.$.seqnav.hidden = !flow
+    this.$.exit.tabIndex = flow ? 0 : -1
     if (flow) {
       const total = flow.steps.length
-      const nav = `<span class="seqnav"><button type="button" data-go="__prev" ${this.s.step === 0 ? 'disabled' : ''} aria-label="Previous step">←</button><span>${this.s.step + 1} / ${total}</span><button type="button" data-go="__next" ${this.s.step >= total - 1 ? 'disabled' : ''} aria-label="Next step">→</button></span>`
-      this.$.crumbs.innerHTML =
-        `<span class="here">Flow: ${esc(flow.name)}</span>` +
-        nav +
-        `<button type="button" data-go="__exit-flow">Exit flow</button>`
+      this.$.seqnav.innerHTML = `<button type="button" data-go="__prev" ${this.s.step === 0 ? 'disabled' : ''} aria-label="Previous step">←</button><span aria-live="polite">${this.s.step + 1} / ${total}</span><button type="button" data-go="__next" ${this.s.step >= total - 1 ? 'disabled' : ''} aria-label="Next step">→</button>`
+      // A flow belongs to no level, so the crumbs give way to its name: the picker cuts long names short.
+      this.$.crumbs.innerHTML = `<span class="here">${esc(flow.name)}</span>`
       this.$.ctx.textContent = firstSentence(flow.desc, 220)
       return
     }
@@ -2586,11 +2654,14 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // ---------------------------------------------------------------------------------------------
   // Panel
 
-  renderPanel(view) {
+  renderPanel(view, flow) {
     const p = this.$.panel
+    p.classList.toggle('steps', view.kind === 'seq')
     if (view.kind === 'seq') {
-      p.hidden = true
-      p.innerHTML = ''
+      const on = this.s.details && flow && flow.steps.some(hasDetails)
+      p.hidden = !on
+      p.innerHTML = on ? this.stepPanel(flow) : ''
+      if (on) p.scrollTop = 0
       return
     }
     if (this.s.node && this.m.N.has(this.s.node)) {
@@ -2611,6 +2682,37 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     }
     p.hidden = true
     p.innerHTML = ''
+  }
+
+  // Step details: in a flow whose steps have details, the panel follows the current step: its text, the
+  // longer account the short step label leaves out, then each message with its format, a link to where
+  // it is defined and an example.
+  stepPanel(flow) {
+    const st = flow.steps[this.s.step]
+    const parts = [`<div class="phead"><h3>Step ${this.s.step + 1}</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">×</button></div>`]
+    if (st.desc) parts.push(`<p class="step-text">${esc(st.desc)}</p>`)
+    for (const para of st.detail.split(/\n\s*\n/).filter((x) => x.trim())) parts.push(`<p>${inlineCode(para)}</p>`)
+    if (!hasDetails(st)) parts.push(`<p class="muted">No details for this step.</p>`)
+    for (const msg of st.messages) {
+      const href = this.docHref(msg.doc)
+      parts.push(`<section class="msg"><h4>${esc(msg.name)}</h4>`)
+      if (msg.format || href) parts.push(`<p class="msg-meta">${msg.format ? `<span class="chip">${esc(msg.format)}</span>` : ''}${href ? `<a href="${esc(href)}" target="_blank" rel="noopener">Definition</a>` : ''}</p>`)
+      if (msg.description) parts.push(`<p>${esc(msg.description)}</p>`)
+      if (msg.example !== undefined) parts.push(`<pre class="code"><code>${codeBlock(msg.example)}</code></pre>`)
+      parts.push(`</section>`)
+    }
+    return parts.join('')
+  }
+
+  // A message's doc: a URL as given, or a path in the model's repository (with an optional #anchor).
+  docHref(doc) {
+    if (!doc) return null
+    if (/^https?:\/\//.test(doc)) return doc
+    const repo = String(this.m.meta.repository || '').replace(/\/$/, '')
+    if (!/^https?:\/\//.test(repo)) return null
+    const [path, anchor] = doc.replace(/^\.\//, '').split('#')
+    const ref = this.m.meta['generated-from'] || 'HEAD'
+    return `${repo}/blob/${encodeURIComponent(ref)}/${path.split('/').map(encodeURIComponent).join('/')}${anchor ? '#' + anchor : ''}`
   }
 
   // With nothing selected, a proposal shows what it is: the idea, one sentence per bullet, its
@@ -2795,6 +2897,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     e.preventDefault()
     const s = this.s
     if (t.dataset.act === 'close') s.node = s.edge = null
+    else if (t.dataset.act === 'hide-details') s.details = false
     else if (t.dataset.act === 'open') this.goTo(t.dataset.id)
     else if (t.dataset.act === 'flow') {
       s.flow = t.dataset.id
