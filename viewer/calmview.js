@@ -1118,17 +1118,13 @@ a { color: var(--_accent); }
 :host(.seq) .tools .exit:hover { color: var(--_fg); }
 .tools { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tools select { max-width: 230px; }
-/* View toggles: one click each, joined in one outlined box with a divider between them, so each reads
-   as its own on/off button (not a choice between tabs) and the set stays apart from the flow controls
-   after the divider. The box clips the buttons to its corners, so focus draws inside them. */
-.toggles { display: flex; align-items: stretch; overflow: hidden; border: 1px solid var(--_border); border-radius: var(--_radius); background: var(--_surface); }
-.toggles button { border-color: transparent; border-radius: 0; background: none; color: var(--_muted); padding: 2px 10px; }
-.toggles button:not([hidden]) ~ button:not([hidden]) { border-left-color: var(--_border); }
-.toggles button:hover:not(:disabled) { border-color: transparent; color: var(--_fg); background: color-mix(in srgb, var(--_fg) 4%, transparent); }
-.toggles button:not([hidden]) ~ button:not([hidden]):hover:not(:disabled) { border-left-color: var(--_border); }
-.toggles button:focus-visible { outline-offset: -2px; }
+/* View toggles: each its own outlined button, apart from the others, so they read as independent
+   on/off switches (not tabs of one choice). A pressed one is tinted with an accent outline. */
+.toggles { display: flex; align-items: center; gap: 4px; }
+.toggles button { color: var(--_muted); padding: 2px 10px; }
+.toggles button:hover:not(:disabled) { color: var(--_fg); }
 .tdiv { width: 1px; height: 18px; background: var(--_border); margin: 0 2px; }
-.toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { color: var(--_accent); background: var(--_tint); }
+.toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { color: var(--_accent); background: var(--_tint); border-color: color-mix(in srgb, var(--_accent) 45%, transparent); }
 .context { color: var(--_muted); font-size: 13px; margin: 0 0 8px; max-width: 72ch; }
 .body { display: flex; gap: 16px; align-items: flex-start; }
 .col { flex: 1 1 auto; min-width: 0; align-self: stretch; }
