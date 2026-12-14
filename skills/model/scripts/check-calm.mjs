@@ -10,9 +10,15 @@
 //   --base     previous version of the file (incremental mode)
 //   --changed  file listing changed paths, one per line (e.g. `git diff --name-only main`);
 //              nodes in --base whose sources match none of them must keep their id
+//
+// A proposal patch (<option>.proposal.json) is applied to its base model (metadata.proposal.base.path,
+// relative to the patch) and the result is checked. Ids the patch expects but the base lacks are
+// errors; a base whose hash differs from metadata.proposal.base.hash is a warning (base drift).
 import * as fs from 'node:fs'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const NODE_TYPES = ['actor', 'ecosystem', 'system', 'service', 'database', 'network', 'ldap', 'webclient', 'data-asset']
 const PROTOCOLS = ['HTTP', 'HTTPS', 'FTP', 'SFTP', 'JDBC', 'WebSocket', 'SocketIO', 'LDAP', 'AMQP', 'TLS', 'mTLS', 'TCP']
@@ -84,9 +90,29 @@ const matches = (glob, path) => {
   return globToRegex(g).test(path) || (!/[*?]/.test(g) && (path === g || path.startsWith(g + '/')))
 }
 
-const doc = load(file)
+let doc = load(file)
 const errors = []
 const warnings = []
+
+const { isPatch, applyPatch } = await import(
+  pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'viewer', 'calmview.js')).href
+)
+if (isPatch(doc)) {
+  const base = meta(doc).proposal?.base
+  if (!base?.path) fail(`${file} is a proposal patch without metadata.proposal.base.path`)
+  const baseFile = resolve(dirname(file), base.path)
+  let text
+  try {
+    text = readFileSync(baseFile, 'utf8')
+  } catch (e) {
+    fail(`cannot read the base model ${baseFile}: ${e.code ?? e.message}`)
+  }
+  const hash = 'sha256:' + createHash('sha256').update(text).digest('hex').slice(0, 16)
+  if (base.hash && base.hash !== hash) warnings.push(`proposal: drafted against base ${base.hash}, ${base.path} is now ${hash}; check the patch still means what it did`)
+  const applied = applyPatch(JSON.parse(text), doc)
+  for (const p of applied.problems) errors.push(`proposal: ${p}`)
+  doc = applied.doc
+}
 
 const nodes = asArray(doc.nodes)
 const relationships = asArray(doc.relationships)
@@ -100,6 +126,8 @@ for (const f of stated) {
   if (typeof f !== 'string') errors.push('document: every metadata.stated entry must be a string')
 }
 const statedIds = new Set(stated.filter((f) => typeof f === 'string').map((f) => f.split(':')[0].trim()))
+// A proposal's new nodes have no code yet, so they cannot cite sources.
+const isProposal = meta(doc).basis === 'proposal'
 
 const seen = new Set()
 const claim = (id, where) => {
@@ -143,7 +171,7 @@ for (const n of nodes) {
   if (m.audience && !['public', 'internal'].includes(m.audience)) warnings.push(`node ${id}: metadata.audience must be public or internal`)
   if (m.sources && !Array.isArray(m.sources)) errors.push(`node ${id}: metadata.sources must be an array of paths`)
   const sources = asArray(m.sources)
-  if (OWNED_TYPES.includes(n['node-type']) && !sources.length && !n.details?.['detailed-architecture'] && !statedIds.has(id)) {
+  if (OWNED_TYPES.includes(n['node-type']) && !sources.length && !n.details?.['detailed-architecture'] && !statedIds.has(id) && !isProposal) {
     warnings.push(`node ${id}: no metadata.sources or metadata.stated entry (needed for repo links and PR diffs; skip only for externals)`)
   }
   if (root) {
@@ -273,6 +301,60 @@ for (const f of flows) {
   }
   const sorted = [...seqs].sort((a, b) => a - b)
   if (sorted.some((s, i) => s !== i + 1)) warnings.push(`flow ${id}: sequence-numbers are [${sorted}], expected 1..${sorted.length}`)
+  // Notes: text between steps, over the stops it concerns (metadata.notes: [{ after, over, text }]).
+  const notes = meta(f).notes
+  if (notes !== undefined && !Array.isArray(notes)) errors.push(`flow ${id}: metadata.notes must be an array`)
+  const stops = new Set()
+  for (const tr of transitions) {
+    const r = relationships.find((x) => x['unique-id'] === tr['relationship-unique-id'])
+    const c = r?.['relationship-type']?.connects
+    if (c) stops.add(c.source?.node).add(c.destination?.node)
+    const it = r?.['relationship-type']?.interacts
+    if (it) [it.actor, ...asArray(it.nodes)].forEach((n) => stops.add(n))
+  }
+  for (const [k, n] of asArray(notes).entries()) {
+    const where = `flow ${id}: note ${k + 1}`
+    if (!n || typeof n !== 'object') {
+      errors.push(`${where} must be an object { after, over, text }`)
+      continue
+    }
+    if (typeof n.text !== 'string' || !n.text.trim()) errors.push(`${where} has no text`)
+    if (!Number.isInteger(n.after) || (n.after !== 0 && !seqs.includes(n.after))) errors.push(`${where}: after must be 0 or a sequence-number of the flow, got ${JSON.stringify(n.after)}`)
+    if (n.over !== undefined && !Array.isArray(n.over)) errors.push(`${where}: over must be an array of node ids`)
+    for (const o of asArray(n.over)) {
+      if (!nodes.some((x) => x['unique-id'] === o)) errors.push(`${where}: unknown node "${o}" in over`)
+      else if (!stops.has(o)) warnings.push(`${where}: "${o}" is not a stop of the flow, so the note can't be drawn over it`)
+    }
+    for (const k2 of Object.keys(n)) if (!['after', 'over', 'text'].includes(k2)) warnings.push(`${where}: unknown key "${k2}"`)
+  }
+  // Phases: named stretches of the flow, each from a step until the next phase (metadata.phases: [{ from, name }]).
+  const phases = meta(f).phases
+  if (phases !== undefined && !Array.isArray(phases)) errors.push(`flow ${id}: metadata.phases must be an array`)
+  const phaseNames = new Set()
+  let lastFrom = -Infinity
+  for (const [k, p] of asArray(phases).entries()) {
+    const where = `flow ${id}: phase ${k + 1}`
+    if (!p || typeof p !== 'object') {
+      errors.push(`${where} must be an object { from, name }`)
+      continue
+    }
+    if (typeof p.name !== 'string' || !p.name.trim()) errors.push(`${where} has no name`)
+    else if (phaseNames.has(p.name)) errors.push(`${where}: name "${p.name}" is used twice`)
+    else phaseNames.add(p.name)
+    if (!Number.isInteger(p.from) || !seqs.includes(p.from)) errors.push(`${where}: from must be a sequence-number of the flow, got ${JSON.stringify(p.from)}`)
+    else if (p.from <= lastFrom) errors.push(`${where}: from ${p.from} must come after the previous phase's ${lastFrom}`)
+    else lastFrom = p.from
+    for (const k2 of Object.keys(p)) if (!['from', 'name'].includes(k2)) warnings.push(`${where}: unknown key "${k2}"`)
+  }
+  if (asArray(phases).length === 1) warnings.push(`flow ${id}: a single phase adds nothing; drop it or split the flow into more`)
+  // Squash: containers the sequence view draws as one lifeline when the flow opens (metadata.squash: [<node id>]).
+  const squash = meta(f).squash
+  if (squash !== undefined && !Array.isArray(squash)) errors.push(`flow ${id}: metadata.squash must be an array of container ids`)
+  for (const c of asArray(squash)) {
+    const isContainer = relationships.some((r) => r['relationship-type']?.['composed-of']?.container === c || r['relationship-type']?.['deployed-in']?.container === c)
+    if (!nodes.some((x) => x['unique-id'] === c)) errors.push(`flow ${id}: unknown node "${c}" in metadata.squash`)
+    else if (!isContainer) warnings.push(`flow ${id}: "${c}" in metadata.squash has no parts, so there is nothing to squash`)
+  }
   const cont = meta(f).continues
   if (cont && !/^[^/\s]+\/flow-[a-z0-9-]+$/.test(cont)) warnings.push(`flow ${id}: metadata.continues "${cont}" should look like <scope>/flow-<name>`)
 }
