@@ -17,8 +17,7 @@
 
 const BROKER_RE = /kafka|nats|mqtt|rabbit|amqp|pub\/?sub|sqs|sns|eventbridge|kinesis|event ?hub|service ?bus/i
 const INFRA_TYPES = new Set(['database', 'network', 'data-asset'])
-// Stands in for the supporting services (metadata.role: "supporting") hidden at a level.
-const STUB = '__supporting'
+const CATEGORY = 'category:' // id prefix of the viewer's category groups
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -63,7 +62,7 @@ function firstSentence(s, max = 160) {
 // ---------------------------------------------------------------------------------------------
 // Model
 
-function parseModel(doc) {
+function parseModel(doc, opts = {}) {
   const N = new Map()
   ;(doc.nodes || []).forEach((n, i) => {
     const id = n['unique-id']
@@ -141,6 +140,33 @@ function parseModel(doc) {
       p = N.get(p).parent
     }
   }
+  // Categories: top-level externals that share metadata.category (on/off-ramps, KYC, messaging) gather
+  // under one group node, so a system that fans out to many providers draws one box per kind of
+  // provider. The group is the viewer's own, not the model's: it opens in place like any container,
+  // and flows leave it out. Off for applyView, whose selectors read the model as written.
+  if (opts.categories !== false) {
+    const byCat = new Map()
+    for (const n of [...N.values()].sort((a, b) => a.i - b.i)) {
+      // Models written before categories tagged telemetry, analytics and the like role: "supporting";
+      // they group as one category until a re-run gives them their own.
+      const cat = typeof n.meta.category === 'string' && n.meta.category.trim() ? n.meta.category.trim() : n.meta.role === 'supporting' ? 'Supporting services' : ''
+      if (!cat || n.parent || n.type === 'actor') continue
+      if ([...N.values()].some((c) => c.parent === n.id)) continue
+      if (!byCat.has(cat)) byCat.set(cat, [])
+      byCat.get(cat).push(n)
+    }
+    for (const [cat, members] of byCat) {
+      if (members.length < 2) continue
+      const id = `${CATEGORY}${cat.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`
+      if (N.has(id)) continue
+      N.set(id, {
+        id, i: members[0].i - 0.5, raw: {}, type: 'system', name: cat,
+        desc: `${members.map((m) => m.name).join(', ')}.`, meta: { category: cat, 'category-group': true },
+        details: {}, interfaces: [], parent: null, children: [], cands: []
+      })
+      for (const m of members) m.parent = id
+    }
+  }
   for (const n of [...N.values()].sort((a, b) => a.i - b.i)) if (n.parent) N.get(n.parent).children.push(n.id)
   const roots = [...N.values()].filter((n) => !n.parent).sort((a, b) => a.i - b.i).map((n) => n.id)
   const anySources = [...N.values()].some((n) => Array.isArray(n.meta.sources) && n.meta.sources.length)
@@ -209,7 +235,7 @@ function viewsOf(doc) {
 function applyView(doc, view) {
   if (!view) return doc
   if (!Array.isArray(view.keep)) return view.start ? { ...doc, metadata: { ...metaOf(doc), start: view.start } } : doc
-  const m = parseModel(doc)
+  const m = parseModel(doc, { categories: false })
   const hide = new Set(view.hide || [])
   const labels = view.labels || {}
   const descs = view.descriptions || {}
@@ -886,6 +912,29 @@ function routedPath(A, B, pts, dir, off = 0) {
   return { d, mx: mid.x, my: mid.y }
 }
 
+// A path from box A to box B through a trunk: the stretch P1 → P2 just outside an open container's
+// frame, shared by every edge between the container's parts and the boxes on that side. Edges meet at
+// P1, run together to P2, and fan out from there, so many parts calling many externals draw one
+// funnel instead of a crossing fan.
+function trunkPath(A, B, P1, P2, horiz) {
+  const end = (X, P) =>
+    horiz
+      ? { x: P.x >= X.x + X.w / 2 ? X.x + X.w : X.x, y: X.y + X.h / 2 + (P.off || 0) }
+      : { x: X.x + X.w / 2 + (P.off || 0), y: P.y >= X.y + X.h / 2 ? X.y + X.h : X.y }
+  const S = end(A, P1)
+  const E = end(B, P2)
+  const curve = (a, b) => {
+    if (horiz) {
+      const mx = (a.x + b.x) / 2
+      return ` C${r1(mx)},${r1(a.y)} ${r1(mx)},${r1(b.y)} ${r1(b.x)},${r1(b.y)}`
+    }
+    const my = (a.y + b.y) / 2
+    return ` C${r1(a.x)},${r1(my)} ${r1(b.x)},${r1(my)} ${r1(b.x)},${r1(b.y)}`
+  }
+  const d = `M${r1(S.x)},${r1(S.y)}${curve(S, P1)} L${r1(P2.x)},${r1(P2.y)}${curve(P2, E)}`
+  return { d, mx: (P2.x + E.x) / 2, my: (P2.y + E.y) / 2 }
+}
+
 // A titled frame around the boxes of `ids`. Grows the layout (shifting it when the frame would
 // start above or left of the origin) so the frame is never clipped.
 function frameAround(L, ids, id, pad = 12, title = 22) {
@@ -1206,7 +1255,6 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .node .glyph { fill: none; stroke: var(--_muted); stroke-width: 1.25; }
 .node.external .shape { stroke-dasharray: 4 3; }
 .node.ghost { opacity: .6; }
-.node.stub text { fill: var(--_muted); }
 .node.ghost .shape { stroke-dasharray: 3 3; }
 .node.container .shape { stroke: var(--_edge); }
 .node:hover .shape { stroke: var(--_accent); }
@@ -1319,7 +1367,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   constructor() {
     super()
     this.attachShadow({ mode: 'open' })
-    this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, supporting: false, changes: true, details: true }
+    this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, changes: true, details: true }
     this.m = null
     // The direction each level had last, across models, so a new choice turns it only when needed.
     this._lastDir = new Map()
@@ -1374,7 +1422,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
             <button type="button" data-t="protocols" aria-pressed="false" title="Show protocols on connections and flow steps">Protocols</button>
             <button type="button" data-t="details" aria-pressed="true" title="Show the details side panel" hidden>Details</button>
             <button type="button" data-t="infra" aria-pressed="false" title="Show databases and message brokers">Infrastructure</button>
-            <button type="button" data-t="supporting" aria-pressed="false" title="Show supporting services: telemetry, analytics, alerting, notifications" hidden>Supporting</button>
           </div>
           <span class="tdiv" aria-hidden="true"></span>
           <span class="seqnav" part="step-nav" hidden></span>
@@ -1698,7 +1745,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const own = build()
     const u = this.unionModel()
     if (!u) return own
-    const keep = { m: this.m, diff: this.diff, reveal: this._reveal }
+    const keep = { m: this.m, diff: this.diff }
     let uni
     try {
       this.m = u.m
@@ -1707,7 +1754,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     } finally {
       this.m = keep.m
       this.diff = keep.diff
-      this._reveal = keep.reveal
     }
     return pinView(own, uni, u.alias) || own
   }
@@ -1832,42 +1878,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (n.details['detailed-architecture']) return true
     return this.m.anySources ? !(Array.isArray(n.meta.sources) && n.meta.sources.length) : false
   }
-  // Hiding a single service saves nothing, so a model needs two or more for any of this to apply.
-  supCount() {
-    if (this.m._supCount === undefined) this.m._supCount = [...this.m.N.values()].filter((n) => n.meta.role === 'supporting').length
-    return this.m._supCount
-  }
-  isSupporting(id) {
-    const n = this.m.N.get(id)
-    return !!n && n.meta.role === 'supporting'
-  }
-  // A supporting service hides unless the toggle is on, or it is selected or connects to the selected node.
-  hiddenSupport(id) {
-    if (this.supCount() < 2) return false
-    return !this.s.supporting && this.isSupporting(id) && !(this._reveal && this._reveal.has(id))
-  }
   shown(id) {
     const changed = this.diff && (this.diff.nodes.get(id) || 'same') !== 'same'
-    return (this.s.infra || changed || !this.isInfra(id)) && !this.hiddenSupport(id)
-  }
-  // With the toggle off, would this view collapse anything into a stub?
-  wouldStub() {
-    this.s.supporting = false
-    const off = this.buildLevel(null)
-    this.s.supporting = true
-    return off.ids.includes(STUB)
-  }
-  // Supporting services next to the selected node stay visible, so its connections read in full.
-  revealSet() {
-    const r = new Set()
-    const sel = this.s.node
-    if (!sel || !this.m.N.has(sel) || this.s.supporting) return r
-    if (this.isSupporting(sel)) r.add(sel)
-    for (const e of this.m.edges) {
-      if (e.src === sel && this.isSupporting(e.dst)) r.add(e.dst)
-      if (e.dst === sel && this.isSupporting(e.src)) r.add(e.src)
-    }
-    return r
+    return this.s.infra || changed || !this.isInfra(id)
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1891,14 +1904,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // The container's own connections (e.g. a worker's calls to its database) stay visible after
     // drilling in: they attach to the container's frame. With no visible parts there is no frame,
     // so the container is drawn as a plain node instead.
-    const at = (id) => (C && id === C ? { id: C, inside: true } : this.hiddenSupport(id) ? { id: STUB, inside: false } : this.rep(id, C))
-    // Hidden supporting services collapse into one stub per level, with one arrow per caller.
-    const stubbed = new Set()
-    const okEnd = (id) => this.shown(id) || ((this.s.infra || !this.isInfra(id)) && this.hiddenSupport(id))
+    const at = (id) => (C && id === C ? { id: C, inside: true } : this.rep(id, C))
     // Inside a container opened in place, a connection runs on to the part it reaches, as deep as
     // the open containers go. The layout uses the links between this level's boxes; the drawing these.
     const deep = (id, top) => {
-      if (top.id === STUB || !top.inside || top.id === C) return top.id
+      if (!top.inside || top.id === C) return top.id
       const p = this.m.path(id)
       let i = p.indexOf(top.id)
       while (this.isOpen(p[i]) && i + 1 < p.length && this.shown(p[i + 1])) i++
@@ -1906,12 +1916,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     }
     const drawn = new Map()
     for (const e of edges) {
-      if (!okEnd(e.src) || !okEnd(e.dst)) continue
-      if (this.hiddenSupport(e.src) && this.hiddenSupport(e.dst)) continue
+      if (!this.shown(e.src) || !this.shown(e.dst)) continue
       const a = at(e.src)
       const b = at(e.dst)
       if (!a || !b || (!a.inside && !b.inside)) continue
-      if ((a.id !== STUB && !this.shown(a.id)) || (b.id !== STUB && !this.shown(b.id))) continue
+      if (!this.shown(a.id) || !this.shown(b.id)) continue
       const da = deep(e.src, a)
       const db = deep(e.dst, b)
       if (da !== db) {
@@ -1920,25 +1929,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         drawn.get(key).edges.push(e)
       }
       if (a.id === b.id) continue
-      if (a.id === STUB) stubbed.add(e.src)
-      if (b.id === STUB) stubbed.add(e.dst)
       if (!a.inside) ghosts.add(a.id)
       if (!b.inside) ghosts.add(b.id)
       const key = `${a.id}>${b.id}`
       if (!agg.has(key)) agg.set(key, { key, a: a.id, b: b.id, edges: [] })
       agg.get(key).edges.push(e)
-    }
-    // A stub for one service hides nothing worth hiding: draw the service itself.
-    if (stubbed.size === 1) {
-      this._reveal = new Set([...(this._reveal || []), ...stubbed])
-      return this.buildLevel(C)
-    }
-    if (stubbed.size) {
-      const names = [...stubbed].sort((x, y) => N.get(x).i - N.get(y).i).map((id) => N.get(id).name)
-      N.set(STUB, {
-        id: STUB, i: Infinity, raw: {}, type: 'system', name: `+${names.length} supporting service${names.length > 1 ? 's' : ''}`,
-        desc: `${names.join(', ')}. Click to show them.`, meta: { synthetic: true }, details: {}, interfaces: [], parent: null, children: [], cands: []
-      })
     }
     const hasSelf = C && [...agg.values()].some((l) => l.a === C || l.b === C)
     const onFrame = hasSelf && kids.length > 0
@@ -2136,7 +2131,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     for (const id of ids) {
       let g = root
       for (const a of framed.has(id) ? this.m.path(id) : this.m.path(id).slice(0, -1)) {
-        if (inFlow.has(a) && !framed.has(a)) continue
+        if ((inFlow.has(a) && !framed.has(a)) || N.get(a).meta['category-group']) continue
         if (!groups.has(a)) {
           const ng = { id: a, title: N.get(a).name, items: framed.has(a) ? [a] : [], stop: framed.has(a) }
           groups.set(a, ng)
@@ -2424,7 +2419,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.hideTip()
     const hadFocus = !!this.shadowRoot.activeElement
     const s = this.s
-    this._reveal = this.revealSet()
     for (const b of this.$.tools.querySelectorAll('button[data-t]')) b.setAttribute('aria-pressed', String(!!s[b.dataset.t]))
     this.$.flows.value = s.flow || ''
     const flow = s.flow && this.m.flows.find((f) => f.id === s.flow)
@@ -2435,9 +2429,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.classList.toggle('seq', seq)
     const view = seq ? this.buildSeq(flow) : this.pinned(() => this.buildLevel(null))
     this.view = view
-    // The Supporting toggle only shows when it would change this view: a stub to expand, or
-    // supporting services on screen to collapse again. Flows always show what they use.
-    const sup = this.$.tools.querySelector('button[data-t="supporting"]')
     // A flow draws every stop it uses, so Infrastructure does nothing there and doesn't show.
     this.$.tools.querySelector('button[data-t="infra"]').hidden = !!flow
     // Details only shows where there is a side panel to hide: a flow whose steps have details, or
@@ -2445,7 +2436,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const det = this.$.tools.querySelector('button[data-t="details"]')
     det.hidden = flow ? !flow.steps.some(hasDetails) : !this._diff
     det.title = flow ? "Show the current step's details in a side panel: what it sends" : 'Show the side panel that sums up this option'
-    sup.hidden = !!flow || this.supCount() < 2 || (view.kind === 'level' && !view.ids.includes(STUB) && !(s.supporting && this.wouldStub()))
     if (seq) this.renderSeq(view, flow)
     else this.renderSvg(view)
     this.renderPanel(view, flow)
@@ -2598,6 +2588,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const n = N.get(id)
       return !!n && (n.type === 'actor' || this.isExternal(n))
     }
+    const trunks = this.trunks(view)
     for (const l of view.links) {
       const A = box.get(l.a)
       const B = box.get(l.b)
@@ -2623,7 +2614,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
             : l.a < l.b
               ? -5
               : 5
-      const g = route && route.length ? routedPath(A, B, route, view.L.dir, off) : edgePath(A, B, off)
+      const t = trunks.get(l.key)
+      const g = t
+        ? trunkPath(A, B, { ...(t.out ? t.P1 : t.P2), off }, { ...(t.out ? t.P2 : t.P1), off }, t.horiz)
+        : route && route.length ? routedPath(A, B, route, view.L.dir, off) : edgePath(A, B, off)
       const async = l.edges.every((e) => this.m.brokers.has(e.dst) || this.m.brokers.has(e.src))
       let cls = 'edge' + (async ? ' async' : '')
       const ed = this.dEdges(l.edges)
@@ -2655,12 +2649,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (container) cls += ' container'
       if (ghost) cls += ' ghost'
       if (this.isExternal(n)) cls += ' external'
-      if (id === STUB) cls += ' stub'
       if (sel === id) cls += ' selected'
       else if (sel && !neighbours.has(id)) cls += ' dim'
       const nd = this.dNode(id)
       if (nd) cls += ` d-${nd}`
-      else if (this.diff && id !== STUB) cls += ' d-same'
+      else if (this.diff) cls += ' d-same'
       // A container at this level opens in place on click (its stacked box says it has parts); one
       // from another level (a ghost) goes there.
       const label = (container ? `${n.name}, ${n.children.length} parts, ${ghost ? 'go into it' : 'open here'}` : n.name) + (nd ? `, ${DIFF_WORDS[nd]}` : '')
@@ -2677,6 +2670,50 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.svg.setAttribute('aria-label', `${this.m.name} architecture diagram`)
     this._dims = { w: W + pad * 2, h: H + pad * 2 }
     this.$.svg.innerHTML = out.join('')
+  }
+
+  // Trunks: edges between the parts of an open container and boxes outside it, on one side of its frame,
+  // meet at one point on the frame's border and run out together before fanning to their far ends.
+  // Only where it saves a fan: four or more edges from two or more parts. Keyed by link, with the
+  // trunk's two points (P1 on the border, P2 outside it) and whether the edge runs outwards.
+  trunks(view) {
+    const out = new Map()
+    if (!view.frames || view.kind !== 'level') return out
+    const { box } = view.L
+    const frames = [...view.frames].sort((x, y) => y.w * y.h - x.w * x.h)
+    const groups = new Map()
+    for (const l of view.links) {
+      const A = box.get(l.a)
+      const B = box.get(l.b)
+      if (!A || !B) continue
+      for (const f of frames) {
+        const inA = l.a !== f.id && this.m.path(l.a).includes(f.id)
+        const inB = l.b !== f.id && this.m.path(l.b).includes(f.id)
+        if (inA === inB || l.a === f.id || l.b === f.id) continue
+        const O = inA ? B : A
+        const ox = O.x + O.w / 2
+        const oy = O.y + O.h / 2
+        const side = ox >= f.x + f.w ? 'R' : ox <= f.x ? 'L' : oy >= f.y + f.h ? 'B' : oy <= f.y ? 'T' : null
+        if (!side) break
+        const key = `${f.id}|${side}`
+        if (!groups.has(key)) groups.set(key, { f, side, links: [] })
+        groups.get(key).links.push({ l, out: inA, inner: inA ? l.a : l.b, o: { x: ox, y: oy } })
+        break
+      }
+    }
+    const STEM = 18
+    for (const { f, side, links } of groups.values()) {
+      if (links.length < 4 || new Set(links.map((x) => x.inner)).size < 2) continue
+      const horiz = side === 'L' || side === 'R'
+      const mean = (k) => links.reduce((a, x) => a + x.o[k], 0) / links.length
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
+      const P1 = horiz
+        ? { x: side === 'R' ? f.x + f.w : f.x, y: clamp(mean('y'), f.y + NEST_TITLE + 8, f.y + f.h - 8) }
+        : { x: clamp(mean('x'), f.x + 16, f.x + f.w - 16), y: side === 'B' ? f.y + f.h : f.y }
+      const P2 = horiz ? { x: P1.x + (side === 'R' ? STEM : -STEM), y: P1.y } : { x: P1.x, y: P1.y + (side === 'B' ? STEM : -STEM) }
+      for (const x of links) out.set(x.l.key, { P1, P2, out: x.out, horiz })
+    }
+    return out
   }
 
   fit() {
@@ -2952,9 +2989,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   kindLabel(n) {
     if (n.meta.kind === 'domain') return 'domain'
     if (n.meta['view-internal']) return `${n.meta['hidden-components']} components combined`
+    if (n.meta['category-group']) return `${n.children.length} external services`
     if (this.isExternal(n)) return 'external'
     if (this.m.brokers.has(n.id)) return 'message broker'
-    if (n.meta.role === 'supporting') return 'supporting'
     return n.meta.kind || n.type
   }
 
@@ -2962,6 +2999,17 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const { N, edges } = this.m
     const parts = [`<div class="phead"><h3>${esc(n.name)}<span class="chip">${esc(this.kindLabel(n))}</span></h3><button type="button" class="close" data-act="close" aria-label="Close">×</button></div>`]
     if (this.diff) parts.push(this.diffNote(n))
+    if (n.meta['category-group']) {
+      // A category group has no connections of its own: list its services, each with who calls it.
+      parts.push(`<h4>Services</h4><ul>`)
+      for (const c of n.children) {
+        const k = N.get(c)
+        const callers = [...new Set(edges.filter((e) => e.dst === c).map((e) => N.get(e.src).name))]
+        parts.push(`<li><a href="#" data-act="select" data-id="${esc(c)}">${esc(k.name)}</a>${callers.length ? ` <span class="muted">from ${esc(callers.join(', '))}</span>` : ''}</li>`)
+      }
+      parts.push(`</ul>`)
+      return parts.join('')
+    }
     if (n.desc) parts.push(`<p>${esc(n.desc)}</p>`)
     if (n.interfaces.length) {
       parts.push(`<h4>Interfaces</h4><ul>`)
@@ -3044,12 +3092,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     }
     if (nodeEl) {
       const id = nodeEl.dataset.id
-      if (id === STUB) {
-        s.supporting = true
-        s.node = s.edge = null
-        this.update()
-        return
-      }
       const n = this.m.N.get(id)
       s.edge = null
       if (!nodeEl.dataset.frame && n.children.some((c) => this.shown(c))) {

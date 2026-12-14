@@ -41,27 +41,30 @@ Never rename an existing id unless the thing it names was renamed in code.
 | `audience` | no, default `public` | `internal` hides the node from published builds |
 | `optional` | no | Feature-flagged or disabled by default |
 | `resource` | for managed services | The IaC resource id |
-| `role` | no | `supporting`: an external system no user-facing flow needs (see "Supporting services"). The viewer hides it behind a toggle |
+| `category` | no | On a top-level external: what kind of provider it is, as the reader would name the group (`Payment providers`, `XRP Ledger`). Externals sharing a category draw as one box (see "External categories") |
 | `provisioning` | no | `not-in-repo`: the node is seen only in local dev config (e.g. a compose `postgres`) and production provides it elsewhere (`deployment-sources.md`) |
 
 Relationships may carry `metadata.protocol-detail` (see `protocol-mapping.md`). Flows may carry `metadata.audience`, `metadata.continues`, `metadata.phases` (`[{ "from": <sequence-number>, "name": "…" }]`, in order, each running until the next) and `metadata.squash` (container ids the sequence view draws as one lifeline when the flow opens). A flow step (transition) may carry `metadata.detail` (the longer account its short `description` leaves out) and `metadata.messages` (`[{ "name", "format", "description", "doc", "example" }]`, only `name` required): what it sends, shown beside the sequence view.
 
-## Supporting services
+## External categories
 
-Some externals get arrows from almost every unit but carry no business meaning: error trackers, tracing, analytics, ops chat. They are modelled like any other external, because where data goes matters (analytics gets user data), and tagged `"metadata": { "role": "supporting" }` so the viewer can hide them by default.
+A system that calls many outside providers draws a long column of externals with a fan of arrows into it. Tag top-level externals with `"metadata": { "category": "…" }` and the viewer draws each category as one box the reader can open in place, with one arrow per caller. It is the viewer's grouping, not the model's: the externals stay top-level nodes, flows still name them, and other CALM tools ignore the key.
 
-Decide with one test: **if this service is down, does a user-facing flow fail?** Yes → core, leave it untagged. No → supporting. Then check the category list, so the same service gets the same answer on every run:
+- **When.** Always for cross-cutting externals, the ones that get arrows from almost every unit (error tracking, tracing, analytics, ops chat, notification email and push), as soon as there are two of them. For the rest, when the system has more than about 8 top-level externals; below that the column reads fine untagged.
+- **What makes a category.** What the provider does for the system, named as a reader would say it. Use these names where they fit, so the same provider sits in the same box in every model:
 
-| Category | Examples | Role |
-|---|---|---|
-| Error tracking, tracing, logs, metrics | Sentry, Honeycomb, Datadog, New Relic, an OTLP collector | supporting |
-| Product analytics | Segment, Mixpanel, Amplitude, PostHog | supporting |
-| Ops alerting and chat | Slack, PagerDuty, Opsgenie | supporting |
-| Notifications the user doesn't act on to continue | transactional email (SendGrid, SES, Postmark), realtime push (Pusher, Ably) | supporting |
-| A code or link the user must receive to continue | SMS verification (Twilio Verify), magic-link or OTP email | core |
-| Payment, identity, KYC, custody, ledger, auth | Stripe, Persona, an IdP, a bank | core |
+  | Category | Examples |
+  |---|---|
+  | `Telemetry` | Sentry, Honeycomb, Datadog, an OTLP collector, Segment, Mixpanel, PostHog |
+  | `Messaging` | Slack, PagerDuty, SendGrid, SES, Twilio, Pusher, Ably |
+  | `Payment providers` | on/off-ramps, custodians, payout APIs, card processors, Stripe |
+  | `Identity and banking` | Persona, Onfido, Plaid, bank-linking and KYC services |
+  | `Platform services` | workflow engines, identity servers, secret stores and access gateways the system runs on (Temporal, Ory Kratos, Vault, Cloudflare Access) |
 
-A service in two categories takes the stricter one: if the same email provider sends both receipts and login codes, it is core. Only external `system` nodes (no `sources`) can be supporting; never tag your own units, stores or brokers. Supporting nodes can still appear in flows, and the viewer shows them there.
+  One network seen through several endpoints is a category of its own, named after the network (`XRP Ledger` for testnet, mainnet and validator lists).
+- **Two or more.** A category with one member draws as the member itself; don't invent a category for one external.
+- **Outside party first.** Several externals run by one outside party are still one `system` composed of them (SKILL.md step 3). A category groups different parties that do the same job.
+- **Retired: `role: "supporting"`.** Older models tagged cross-cutting externals `"metadata": { "role": "supporting" }` so the viewer could hide them. Replace it with a category (`Telemetry`, `Messaging`) on the next run. Until then the viewer groups them as `Supporting services`.
 
 ## Document metadata
 

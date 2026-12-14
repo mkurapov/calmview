@@ -165,9 +165,10 @@ for (const n of nodes) {
     if (ifaces.size) errors.push(`node ${id}: a domain group has no interfaces`)
   }
   if (m.kind && !KINDS.includes(m.kind)) warnings.push(`node ${id}: unknown metadata.kind "${m.kind}"`)
-  if (m.role !== undefined) {
-    if (m.role !== 'supporting') warnings.push(`node ${id}: metadata.role must be "supporting" (the only role)`)
-    else if (n['node-type'] !== 'system' || asArray(m.sources).length) warnings.push(`node ${id}: only external systems (node-type system, no sources) can be supporting`)
+  if (m.role !== undefined) warnings.push(`node ${id}: metadata.role is retired; give the external a metadata.category instead (Telemetry, Messaging, …)`)
+  if (m.category !== undefined) {
+    if (typeof m.category !== 'string' || !m.category.trim()) warnings.push(`node ${id}: metadata.category must be a non-empty string`)
+    else if (n['node-type'] === 'actor' || asArray(m.sources).length) warnings.push(`node ${id}: only external systems (no sources) take a category`)
   }
   if (m.audience && !['public', 'internal'].includes(m.audience)) warnings.push(`node ${id}: metadata.audience must be public or internal`)
   if (m.sources && !Array.isArray(m.sources)) errors.push(`node ${id}: metadata.sources must be an array of paths`)
