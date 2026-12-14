@@ -370,7 +370,7 @@ Tested on a Starlight docs site: a small Astro component wraps `<calmview-map>` 
 
 - Search across nodes.
 - Filter by tag.
-- Sequence view: lifeline heads that stay pinned while a long flow scrolls, and a narrower layout for flows with more than about 10 lifelines.
+- Sequence view: lifeline heads that stay pinned while a flow scrolls, with the current step always scrolled up to just under them, and a narrower layout for flows with more than about 10 lifelines.
 - Multi-repo bundle: several model files stitched through `detailed-architecture`.
 - Human-edited layout: an edit mode in the viewer exports a committed pins file keyed by node id. Pinned nodes keep their place on re-render; new nodes are auto-placed around them.
 - Shared libraries (maybe). Library packages as nodes (`metadata.kind: library`) inside the scope that owns them, with code dependencies in `metadata.depends-on` rather than CALM relationships, since they are imports, not runtime connections. Hidden behind a Libraries toggle, with dotted "uses" arrows. Main benefit: a reader sees which services import a client or domain library. Tried on Rhyza (2026-12-08) and set aside as too busy: libraries everything imports (common types, shared adapters) add about 26 arrows at the system level. Revisit with those left out or merged into one "shared code" node.

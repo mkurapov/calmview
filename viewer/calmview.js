@@ -8,7 +8,7 @@
 // audience="<view id>" (show one audience view from metadata.views and hide the picker),
 // view="<node id>" (open this container in place, and the ones around it, instead of the model's metadata.start),
 // step-width="<px>" (the narrowest a flow step's text wraps to in the sequence view; default 270),
-// pin-steps (in a flow taller than the window, pin the toolbar, the flow's description, lifeline heads and the phase scrolled
+// pin-steps (in a flow, pin the toolbar, the flow's description, lifeline heads and the phase scrolled
 // into at the top and scroll each step up to just under them; meant for a page that is the map, so off by default).
 // Styling: CSS custom properties --calmview-font, --calmview-fg, --calmview-muted, --calmview-bg, --calmview-surface,
 // --calmview-border, --calmview-edge, --calmview-accent, --calmview-radius, --calmview-sticky-top (with pin-steps:
@@ -1136,7 +1136,7 @@ a { color: var(--_accent); }
 .heads { overflow: hidden; }
 /* A flow's two halves meet at the lifeline heads; each clips to its own half. */
 :host(.seq) svg { overflow: hidden; }
-/* With pin-steps, a long flow stepped through keeps the toolbar and the lifeline heads pinned at the
+/* With pin-steps, a flow stepped through keeps the toolbar and the lifeline heads pinned at the
    top (below --calmview-sticky-top, for a host page with its own sticky header), and each step scrolls
    up to just under them. Opt-in: in someone else's article, pinning over their page is intrusive. */
 :host(.long) .bar { position: sticky; top: var(--calmview-sticky-top, 0px); z-index: 6; background: var(--_pin-bg); }
@@ -1394,9 +1394,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         </div>
         <div class="resize" role="separator" aria-orientation="vertical" aria-label="Resize details panel" title="Drag to resize, double-click to reset" tabindex="0" hidden></div>
         <aside class="panel" part="panel" hidden></aside>
-      </div>`
+      </div>
+      <div class="tail" aria-hidden="true"></div>`
     const $ = (q) => this.shadowRoot.querySelector(q)
-    this.$ = { bar: $('.bar'), title: $('.title'), seqnav: $('.seqnav'), pick: $('.pick'), exit: $('.exit'), flows: $('.flows'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), resize: $('.resize'), tip: $('.tip'), tools: $('.tools') }
+    this.$ = { bar: $('.bar'), title: $('.title'), seqnav: $('.seqnav'), pick: $('.pick'), exit: $('.exit'), flows: $('.flows'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), tail: $('.tail'), resize: $('.resize'), tip: $('.tip'), tools: $('.tools') }
 
     this.$.tools.addEventListener('click', (e) => {
       if (e.target.closest('button[data-go]')) return this.onGo(e)
@@ -2455,7 +2456,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // a link or the URL hash opens the flow at a later step.
     if (seq && this._shownStep !== s.step && (write || s.step > 0)) {
       const row = this.$.svg.querySelector(`.seq-msg[data-step="${s.step}"]`)
-      // A long flow puts the step at the top, under the pinned heads, so the steps after it show below.
+      // With pin-steps, the step goes to the top, under the pinned heads, so the steps after it show below.
       // Opening a flow at its first step leaves the page where it is.
       if (row && this.classList.contains('long') && !(this._shownStep == null && s.step === 0)) this.scrollStepToTop(row)
       else if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' })
@@ -2708,13 +2709,15 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       this.$.heads.hidden = true
       this.$.hsvg.innerHTML = ''
       this.classList.remove('long')
+      this.$.tail.style.height = ''
       return
     }
     this.$.hsvg.setAttribute('width', w)
     this.$.hsvg.setAttribute('height', String(Math.round(head * scale)))
-    // Long: taller than the window, so stepping through scrolls; with pin-steps the heads and toolbar pin.
+    // With pin-steps, every flow pins the toolbar and heads and scrolls each step up to just under them,
+    // even one that fits the window, so the current step always reads from the same place.
     const vh = window.innerHeight || 800
-    this.classList.toggle('long', this.hasAttribute('pin-steps') && (this._dims.h + head) * scale > vh - 80)
+    this.classList.toggle('long', this.hasAttribute('pin-steps'))
     // Rounded down, not to the nearest pixel as offsetHeight is: each pinned piece then overlaps the one
     // above by a fraction of a pixel instead of leaving a seam the steps show through as they scroll.
     const pinH = (el) => `${Math.floor(el.getBoundingClientRect().height)}px`
@@ -2724,7 +2727,22 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // The pinned phase name keeps the size its heading is drawn at in the diagram, which scales.
     this.style.setProperty('--_pp-fs', `${(15 * scale).toFixed(2)}px`)
     this.$.heads.scrollLeft = this.$.stage.scrollLeft
+    this.sizeTail(vh)
     this.pinPhase()
+  }
+
+  // Room below the viewer, so the last step can still scroll up to just under the pinned heads.
+  sizeTail(vh) {
+    const tail = this.$.tail
+    const rows = this.$.svg.querySelectorAll('.seq-msg')
+    if (!this.classList.contains('long') || !rows.length) {
+      tail.style.height = ''
+      return
+    }
+    const pinned = (parseFloat(getComputedStyle(this.$.bar).top) || 0) + this.$.bar.offsetHeight + this.$.ctx.offsetHeight + this.$.heads.offsetHeight
+    const strip = (this.view && (this.view.phases || []).length) ? this.pinnedPhaseHeight() : 0
+    const below = tail.getBoundingClientRect().top - rows[rows.length - 1].getBoundingClientRect().top
+    tail.style.height = `${Math.max(0, Math.ceil(vh - pinned - strip - 8 - below))}px`
   }
 
   // Pins the phase whose heading has scrolled up under the pinned heads: the last heading at or
