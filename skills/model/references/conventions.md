@@ -44,7 +44,7 @@ Never rename an existing id unless the thing it names was renamed in code.
 | `role` | no | `supporting`: an external system no user-facing flow needs (see "Supporting services"). The viewer hides it behind a toggle |
 | `provisioning` | no | `not-in-repo`: the node is seen only in local dev config (e.g. a compose `postgres`) and production provides it elsewhere (`deployment-sources.md`) |
 
-Relationships may carry `metadata.protocol-detail` (see `protocol-mapping.md`). Flows may carry `metadata.audience` and `metadata.continues`.
+Relationships may carry `metadata.protocol-detail` (see `protocol-mapping.md`). Flows may carry `metadata.audience`, `metadata.continues`, `metadata.phases` (`[{ "from": <sequence-number>, "name": "…" }]`, in order, each running until the next) and `metadata.squash` (container ids the sequence view draws as one lifeline when the flow opens).
 
 ## Supporting services
 

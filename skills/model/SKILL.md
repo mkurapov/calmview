@@ -123,7 +123,7 @@ Set `protocol` from `protocol-mapping.md` only; put the real protocol in `metada
 
 ### 5. Flows
 
-Add 1–5 `flows` for the paths a newcomer asks about first. If step 3c settled the list, use it. Otherwise find them in this order: end-to-end or integration tests, OpenAPI / GraphQL / proto definitions, README or docs diagrams, then route handlers. Each transition references an existing relationship id with an ordered `sequence-number` starting at 1. Response legs and queue consumes use `"direction": "destination-to-source"`. A flow that continues in another scope ends at that scope's external node and sets `metadata.continues`.
+Add 1–5 `flows` for the paths a newcomer asks about first. If step 3c settled the list, use it. Otherwise find them in this order: end-to-end or integration tests, OpenAPI / GraphQL / proto definitions, README or docs diagrams, then route handlers. Each transition references an existing relationship id with an ordered `sequence-number` starting at 1. Response legs and queue consumes use `"direction": "destination-to-source"`. A flow that continues in another scope ends at that scope's external node and sets `metadata.continues`. A flow of more than about 10 steps that reads as a few stages (quote, authorize, pay) gets `metadata.phases: [{ "from": <sequence-number>, "name": "…" }]`, each phase running until the next starts; name stages the code or docs already name.
 
 ### 6. Validate
 
