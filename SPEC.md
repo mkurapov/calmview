@@ -105,6 +105,9 @@ Flows can link to each other, so a long path is told as a few short flows instea
 
 - **Continues.** A flow names the flow that picks up after its last step in `metadata.continues`. A bare id (`flow-settle-payment`) points into the same file; `<scope>/<flow-id>` points into another scope's model, as in Stitching across repos and teams.
 - **Step detail.** A step can stand for a whole other flow: "get a grant" in the payment flow expands into `flow-request-grant`. CALM transitions take no `metadata`, so these links sit on the flow, keyed by sequence number: `"metadata": { "step-flows": { "3": "flow-request-grant" } }`. The linked flow must start and end on the same two stops as the step, or the step's relationship must be on its path.
+- **Notes.** Text between two steps that is not a step itself, such as a stretch of the flow left out because another flow tells it: `"metadata": { "notes": [ { "after": 14, "over": ["<node id>", "<node id>"], "text": "…" } ] }`. `after` is the sequence number the note follows (0 puts it before the first step); `over` names the stops it spans, as in a sequence diagram's "note over A, B", and spans the whole flow when empty. A view renumbers `after` with the steps it keeps, and drops from `over` the nodes it hides. The validator checks that `after` is a step of the flow and that `over` names its stops.
+- **Phases.** Named stretches of one flow, such as "Quote", "Authorize", "Pay" in a 21-step payment: `"metadata": { "phases": [ { "from": 1, "name": "Quote" }, { "from": 6, "name": "Authorize" } ] }`. A phase starts at step `from` and runs until the next phase starts, so phases never overlap; steps before the first phase belong to none. Use them when a flow stays one story but is long enough to want chapters; when a stretch is worth reading on its own, make it a linked flow instead. A view moves `from` to the first step it keeps at or after it, and drops a phase left with no steps. The validator checks that `from` is a step of the flow, that phases are in order, and that names are unique.
+- **Squash.** A flow can name containers whose internals don't matter to it, drawn as one lifeline when it opens: `"metadata": { "squash": ["payments-bc"] }`. Steps between two of its parts become calls to itself, so step numbers, phases, notes and deep links stay the same. The reader can squash or open any band in the viewer either way. The validator checks that each id is a node with parts.
 - **Related.** `metadata.related: [<flow-id>, …]` lists flows worth reading next that are not a continuation, such as the failure path of a happy-path flow.
 - **One direction.** Links are written only on the flow that points; the viewer works out backlinks. A flow can be linked from several flows.
 - **No cycles.** Following `continues` and step links from any flow never comes back to it. The validator checks this.
@@ -253,6 +256,7 @@ A non-interactive run, such as in CI, skips the questions, picks the narrower op
 - protocols outside the allowed list
 - empty `composed-of` / `interacts` lists, and flows with no steps
 - bad flow `direction` values
+- flow `phases` whose `from` isn't a step number of the flow, out of order, or with a missing or repeated name
 - flow links (`continues`, `step-flows`, `related`) to flow ids that don't exist in the file, `step-flows` keys that aren't a step number of the flow, and cycles through `continues` and `step-flows`
 - duplicate step numbers
 - unreadable JSON
@@ -321,10 +325,10 @@ The first view shows only names and arrows. Any other detail stays hidden until 
 | Hover | The first sentence of a node's or edge's description |
 | Click (details panel) | Kind, description, interfaces, every connection, source links |
 | Drill-down | The selected node's children, one level at a time |
-| Toggles | Infrastructure (databases and brokers), Supporting (externals tagged `metadata.role: "supporting"`, such as telemetry, analytics, alerting and notifications), Protocols (edge labels), Expand all (every level as nested frames) |
+| Toggles | Infrastructure (databases and brokers; shown only when it would change the current view, so never in a flow, which draws every node it uses), Supporting (externals tagged `metadata.role: "supporting"`, such as telemetry, analytics, alerting and notifications), Protocols (edge labels; in a flow, each step's protocol under its arrow, taken from the step's relationship, and left out on a hop to a broker whose name already says it), Expand all (every level as nested frames), Changes (on a proposal only: marks what the option adds, changes and removes; off draws the option as built) |
 | Supporting stub | While Supporting is off, the hidden supporting services at a level become one "+N supporting services" node with one arrow per caller; clicking it turns the toggle on. Selecting a node shows its own supporting services, and flows show every node they use. The toggle shows only when it would change the current view; a model with a single supporting service never hides it |
 | Audience picker | Switches between the model's audience views; shown only when the model has views |
-| Flow mode | Only the nodes and edges on the chosen flow; everything else fades out. A Map / Sequence switch picks the layout |
+| Flow mode | The chosen flow, drawn as a sequence diagram |
 
 If a detail doesn't help a first-time reader at L0, it starts hidden.
 
@@ -332,10 +336,10 @@ If a detail doesn't help a first-time reader at L0, it starts hidden.
 
 - **Drill-down.** Opens at L0, or at the opening level the model, view or embed names. Clicking a node with children expands it in place or navigates into it, with breadcrumbs back up.
 - **Flow stepper.** Pick a flow, then step with Prev / Next or arrow keys. The flow is laid out top to bottom in order of first appearance, components grouped in their containers' frames, message brokers as a bar alongside. The active hop is highlighted and earlier hops stay readable. The side panel lists each step once, with the current one highlighted by a tinted background (not bold, so the text doesn't shift); the Prev / Next bar shows `X / Y`.
-- **Sequence view of a flow.** A Map / Sequence switch next to the flow name redraws the same flow as a sequence diagram. One lifeline per stop, left to right in order of first appearance; one row per step, top to bottom, numbered, with the step's description above its arrow (two lines at most, the full text on hover). Containers keep their nesting: each becomes a titled band over its parts' lifelines, built from the same tree as the map's frames ("A › B" squashing included). A container that is a stop and holds stops gets its own lifeline as the first column of its band. Message brokers are ordinary lifelines, so a publish and its consume are two rows. The current step's row gets a tinted stripe and its two lifeline heads are highlighted; walked and coming steps follow the map's strengths. Clicking a row jumps to its step, and the view scrolls to keep the current row in sight. Prev / Next and `X / Y` sit in the header, and the side panel is hidden, since the rows already carry the step text. A flow opens as a sequence when two stops exchange more than one step or any step runs against its relationship's direction (a reply or a consume); otherwise as a map. Prototyped on Rhyza (2026-12-09): all three flows qualify, and the 21-step payment flow (12 lifelines, about 1,950 px wide) renders at about 70% in a 1,240 px page.
+- **Sequence view of a flow.** A flow is always drawn as a sequence diagram; there is no map layout for flows. One lifeline per stop, left to right in order of first appearance; one row per step, top to bottom, numbered, with the step's description above its arrow (three lines at most, the full text on hover). Containers keep their nesting: each becomes a titled band over its parts' lifelines, nested the same way as the model ("A › B" squashing included). A container that is a stop and holds stops gets its own lifeline as the first column of its band. Message brokers are ordinary lifelines, so a publish and its consume are two rows. A flow's phases are header rows before each phase's first step: the phase name as a heading, in accent while the current step is in it; clicking one jumps to its first step. Each band has a ⊟ toggle in its title that squashes it into one lifeline, drawn as a stack; clicking that lifeline's head opens the band again. Squashing an outer band takes in the squashed bands inside it. A flow opens with its `metadata.squash` bands squashed. What the reader squashes or opens is kept by container id, not per flow, so it holds across flows, audiences and proposal options: comparing options, a band squashed in one stays squashed in the others. A flow's notes are unnumbered rows between steps: a dashed box over the lifelines they name, with the text inside. The current step's row gets a tinted stripe and its two lifeline heads are highlighted; walked steps are drawn solid and coming ones faded. Clicking a row jumps to its step, and the view scrolls to keep the current row in sight. Prev / Next and `X / Y` sit in the header, and the side panel is hidden, since the rows already carry the step text. Step text is the same size as node names. A flow shrinks to fit the page down to 85% and scrolls sideways past that, following the current step, so its text stays readable; a map may shrink to 60%. Prototyped on Rhyza (2026-12-09): all three flows qualify, and the 21-step payment flow (12 lifelines, about 1,950 px wide) renders at about 70% in a 1,240 px page.
 - **Linked flows.** A linked flow always opens on its own, never inline in the flow that links to it. A step with a linked flow shows a "↳ flow name" chip in the side panel and on its sequence row; clicking it opens that flow at step 1, and a Back link returns to the step it came from. At the last step of a flow with `continues`, a "Continue: \<flow name\>" link opens the next flow. `related` flows and backlinks ("Part of: Make a payment") are listed under the flow's description. A link to another scope's flow is shown but disabled outside a stitched bundle.
 - **Details panel.** Selecting a node or edge shows its description, interfaces (host, port, protocol) and links to its source paths in the repo.
-- **Deep links.** The URL hash holds the view state (`#calmview-view=<id>&calmview-node=<id>&calmview-flow=<id>&calmview-step=<n>&calmview-flow-view=map|sequence&calmview-audience=<id>`), so a wiki page or doc can link to one step of a flow. `calmview-flow-view` is written only once the reader picks a layout; without it the flow opens in its default layout. `calmview-view` is written only when the reader leaves the opening level (empty for L0). The host page's own anchor stays in front (`#explore-the-services&calmview-flow=…`).
+- **Deep links.** The URL hash holds the view state (`#calmview-view=<id>&calmview-node=<id>&calmview-flow=<id>&calmview-step=<n>&calmview-squash=<id>,…&calmview-audience=<id>`; `calmview-squash` holds the reader's changes to the flows' own squashing: `a,-b` squashes `a` and opens `b`), so a wiki page or doc can link to one step of a flow. `calmview-view` is written only when the reader leaves the opening level (empty for L0). The host page's own anchor stays in front (`#explore-the-services&calmview-flow=…`).
 - **Deterministic layout.** Our own layered layout, no dependencies: the same model always draws the same picture. Each level runs left to right or top to bottom, whichever fits the width better.
 - **Compact layout.** Components pack tightly: small fixed box sizes, tight spacing, children nested inside their parent. A node with no arrows in the current view sits next to the others in its column instead of leaving a gap. Edges are smooth curves. The L0 and L1 views fit a standard docs content column (about 800 px wide) without horizontal scrolling.
 - **Externals at the edges.** Actors and external systems always sit in the outer columns: callers on the left (or top), systems that are called on the right (or bottom). Actors always go left; an external with equal calls each way goes right. A drilled-in level shows only the externals it connects to. Externals are drawn with a dashed outline. A group whose parts are all external counts as external: it goes to the edge, and its box and frame are dashed. When arrows run both ways between an external and the system, the arrow into the external is drawn above the one coming back (left of it in a top-to-bottom layout), on either side.
@@ -433,15 +437,29 @@ flowchart LR
 
 ### What a proposal is
 
-- **A whole CALM file, not a patch.** Each option is the base model with edits applied, so it validates, renders and opens in any CALM tool on its own. What changed is computed by comparing ids with the base.
-- **Stored next to the model.** `architecture/proposals/<feature>/<option>.architecture.json`, committed on a branch or in a design PR. Reviewers read it in a deploy preview or in the VS Code extension.
+- **A patch against the base, keyed by id.** Each option lists only what it adds, changes and removes, by `unique-id`, so a reviewer reads the option's edits and nothing else, and a patch can be reapplied when the base moves on. Applying it to the base gives a plain CALM file that validates and renders like any other; the viewer, the validator and the live preview apply it themselves. What changed is still computed by comparing ids with the base, so a patch and the whole file it produces show the same diff.
+- **Stored next to the model.** `architecture/proposals/<feature>/<option>.proposal.json`, committed on a branch or in a design PR. Reviewers read it in a deploy preview or in the VS Code extension.
+
+```jsonc
+{
+  "name": "…",                                    // optional, replaces the base's name
+  "metadata": { "basis": "proposal", "proposal": { … }, "open-questions": [ "…" ] },
+  "nodes":         { "add": [ <node> ], "change": { "<id>": <merge patch> }, "remove": [ "<id>" ] },
+  "relationships": { "add": [ … ], "change": { … }, "remove": [ … ] },
+  "flows":         { "add": [ … ], "change": { … }, "remove": [ … ] },
+  "containers":    { "<container id>": [ "<node id to add to its composed-of>" ] }
+}
+```
+
+  A `change` is an RFC 7386 merge patch on that one element (`null` deletes a field). Added elements go after the base's; `containers` places new nodes in an existing container without restating its member list; a removed node also leaves every container. The patch's open questions are added to the base's, and the rest of the base metadata is kept. An id the patch changes or removes that the base lacks, or adds that the base already has, is an error.
 - **Labelled as a design, not as fact.** The document carries `metadata.basis: "proposal"` and a `metadata.proposal` block:
 
 | Key | Holds |
 | --- | --- |
 | `feature` | Feature id, shared by every option for it |
 | `option` | Short id and name ("a-new-service", "New settlement service") |
-| `base` | Path of the base model and the git commit or content hash it was drafted against |
+| `base` | Path of the base model, relative to the patch, and the content hash it was drafted against (`sha256:` plus 16 hex digits) |
+| `axes` | The choices that split the options, as `{ "<choice>": "<this option's answer>" }`; the comparison shows one row per choice |
 | `brief` | Link to the feature brief, issue or design doc |
 | `status` | `draft`, `chosen`, `rejected` or `superseded` |
 | `summary` | Two or three sentences: the idea in plain words |
@@ -459,12 +477,12 @@ Input: the base model, a feature brief, and the repo for context. Output: two to
 3. **Draft each option in its own subagent,** given the base, the brief and its axis choices, so options don't converge on one design. A human can also name an option ("option C: reuse the Kafka bus") and Claude models it.
 4. **Write the feature's flows** in every option: the same flow ids across options, so the viewer can play one flow in each and the steps line up.
 5. **Keep edits minimal.** Change only what the option needs; a new service that reshuffles unrelated edges makes the comparison noisy.
-6. **Validate every option** with the usual checker, plus a check that untouched base ids are unchanged.
+6. **Validate every option** with the usual checker, which applies the patch to its base first. A patch can only touch the ids it names, so untouched base elements stay as they are by construction.
 7. **Write the comparison.** A table per option: nodes and relationships added, changed and removed; new external dependencies; new stores; flows touched and their hop counts; open questions. The counts are computed by script; only the trade-off prose comes from Claude.
 
 ### Viewing and comparing
 
-- **Option picker.** `render.mjs --base <model> <proposal files…>` writes one page with the base and each option as tabs. The URL hash records the option (`calmview-option=<id>`), so a review comment can link to one option's flow step.
+- **Option picker.** `render.mjs <proposal files or folder…> -o <page>` writes one self-contained page with the base and each option as tabs. The base comes from the options' `metadata.proposal.base.path` (they must agree) or `--base <model>`; an option that does not fit its base fails the build, and base drift shows on its tab. The URL hash records the option (`calmview-option=<id>`), so a review comment can link to one option's flow step.
 - **Diff overlay.** Each option draws on the base map with colours and badges: added, changed, removed.
 - **Same flow, each option.** With a feature flow selected, switching options keeps the step, so readers see where the hop count or path differs.
 - **Side by side (later).** Two options in split panes with shared zoom and flow step.
@@ -480,7 +498,7 @@ Input: the base model, a feature brief, and the repo for context. Output: two to
 
 - **Reuses:** the id rules, the validator, the viewer, and `basis` from from-docs mode.
 - **Needs:** a diff by id as a library (`core`, not a one-off script), which the option counts, the overlay, rebase and reconcile all use.
-- **Risk:** options that look different but aren't, or that bend the base model to make themselves look simpler. Mitigations are explicit axes, one subagent per option, the unchanged-ids check, and comparison numbers computed by script rather than written by Claude.
+- **Risk:** options that look different but aren't, or that bend the base model to make themselves look simpler. Mitigations are explicit axes, one subagent per option, patches that can only touch the ids they name, and comparison numbers computed by script rather than written by Claude.
 
 ## Milestones
 
@@ -507,6 +525,6 @@ Input: the base model, a feature brief, and the repo for context. Output: two to
 - [ ] Should `metadata.views` move to a sidecar file (`<name>.views.json`) so the model stays plain CALM? Check whether CALM has added an official views concept first.
 - [ ] Should `calmview:model` infer `metadata.public` from exposed ports and deployment config, and write audience views itself?
 - [ ] Who keeps a view's reworded flow steps in step when a flow's steps change?
-- [ ] Proposals as whole files or as patches against the base? Whole files for now (valid CALM, any tool renders them); revisit if rebasing them gets painful.
+- [x] Proposals as whole files or as patches against the base? Patches keyed by id: whole files repeated the base and made the option's edits hard to review. Applying a patch gives a whole CALM file when another tool needs one.
 - [ ] Keep rejected proposals in the repo as a record, or move the decision into an ADR and delete the files?
 - [ ] How many options by default, and who names the axes: Claude from the brief, or the team up front?

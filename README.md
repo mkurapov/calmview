@@ -39,6 +39,15 @@ node scripts/render.mjs system.architecture.json -o system.html
 | `--audience <view id>` | Publishes one audience view only, such as an integrator view |
 | `--theme <theme.json>` | Design tokens to match a site, e.g. `{"accent": "#7c3aed"}` |
 | `--title <text>` | Page title |
+| `--step-width <px>` | How wide a flow step's text may run before it wraps (default 480; the bare component uses 270) |
+
+Share a feature's proposal options as one page: the current system and each option as tabs, every option drawn as a diff against the base. Pass the option files or their folder; the base comes from each option's `metadata.proposal.base.path`, or from `--base <model>`.
+
+```bash
+node scripts/render.mjs architecture/proposals/<feature> -o <feature>.html
+```
+
+The URL hash keeps the open option (`calmview-option=<id>`) along with the level and flow step, so a review comment can link to one option's flow step.
 
 Embed in any docs site (Docusaurus, MkDocs, Starlight, VitePress, plain HTML):
 
@@ -47,7 +56,7 @@ Embed in any docs site (Docusaurus, MkDocs, Starlight, VitePress, plain HTML):
 <calmview-map src="system.architecture.json" deep-links></calmview-map>
 ```
 
-Style it with `--calmview-*` CSS variables (`--calmview-font`, `--calmview-accent`, …). With `deep-links`, the URL hash keeps the current level, node and flow step, so a page can link to one step of a flow.
+Add `pin-steps` to keep the toolbar, lifeline heads and current phase pinned while stepping through a long flow, as rendered pages do; on a site with a sticky header, set `--calmview-sticky-top` to its height and `--calmview-bg` to the page colour. Style it with `--calmview-*` CSS variables (`--calmview-font`, `--calmview-accent`, …). With `deep-links`, the URL hash keeps the current level, node and flow step, so a page can link to one step of a flow.
 
 ## Repo layout
 
