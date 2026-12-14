@@ -2707,7 +2707,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       this.$.heads.hidden = true
       this.$.hsvg.innerHTML = ''
       this.classList.remove('long')
-      this.$.tail.style.height = ''
+      this.sizeTail()
       return
     }
     this.$.hsvg.setAttribute('width', w)
@@ -2729,18 +2729,36 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.pinPhase()
   }
 
-  // Room below the viewer, so the last step can still scroll up to just under the pinned heads.
+  // Room below the steps, so the last step can still scroll up to just under the pinned heads. Beside a
+  // docked panel the room goes inside the diagram's column, so the panel stretches over it and stays
+  // pinned at the top to the last step; with the panel underneath, it goes after the panel.
   sizeTail(vh) {
     const tail = this.$.tail
+    const col = this.$.stage.closest('.col')
+    // Nothing measured below depends on the room already there, so it is not cleared first: that
+    // would shorten the page for a moment and pull the scroll position up near its end.
     const rows = this.$.svg.querySelectorAll('.seq-msg')
     if (!this.classList.contains('long') || !rows.length) {
       tail.style.height = ''
+      col.style.paddingBottom = ''
       return
     }
     const pinned = (parseFloat(getComputedStyle(this.$.bar).top) || 0) + this.$.bar.offsetHeight + this.$.ctx.offsetHeight + this.$.heads.offsetHeight
     const strip = (this.view && (this.view.phases || []).length) ? this.pinnedPhaseHeight() : 0
-    const below = tail.getBoundingClientRect().top - rows[rows.length - 1].getBoundingClientRect().top
-    tail.style.height = `${Math.max(0, Math.ceil(vh - pinned - strip - 8 - below))}px`
+    const last = rows[rows.length - 1].getBoundingClientRect().top
+    const need = vh - pinned - strip - 8
+    // With the panel underneath, the room is sized from the diagram alone: the panel's height changes
+    // from step to step, and a page that shrank with it would pull the scroll position up.
+    if (this.classList.contains('narrow')) {
+      col.style.paddingBottom = ''
+      tail.style.height = `${Math.max(0, Math.ceil(need - (this.$.stage.getBoundingClientRect().bottom - last)))}px`
+      return
+    }
+    tail.style.height = ''
+    // From the diagram's own end, not the column's: the column stretches to a taller panel's height.
+    const colEnd = this.$.stage.getBoundingClientRect().bottom
+    const after = tail.getBoundingClientRect().top - col.closest('.body').getBoundingClientRect().bottom
+    col.style.paddingBottom = `${Math.max(0, Math.ceil(need - (colEnd - last) - after))}px`
   }
 
   // Pins the phase whose heading has scrolled up under the pinned heads: the last heading at or
