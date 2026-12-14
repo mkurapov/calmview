@@ -1306,6 +1306,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.attachShadow({ mode: 'open' })
     this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, supporting: false, changes: true, details: true }
     this.m = null
+    // The layout direction chosen for each level, per model (see levelDir).
+    this._dirs = new WeakMap()
+    // The direction each level had last, across models, so a new choice turns it only when needed.
+    this._lastDir = new Map()
   }
 
   set model(v) {
@@ -1444,6 +1448,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const w = this.clientWidth
       if (this.m && Math.abs(w - (this._lastW || 0)) > 80) {
         this._lastW = w
+        this._dirs = new WeakMap()
         this.update(false)
       } else this.fit()
     })
@@ -1921,16 +1926,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const links = [...agg.values()].map((l) => ({ a: l.a, b: l.b }))
     // Lay out without the frame's own links: the frame is not a box in the columns.
     const laid = onFrame ? links.filter((l) => l.a !== C && l.b !== C) : links
-    // A container opened in place is a block holding its parts' own layout.
-    const subs = new Map()
-    const sizes = new Map()
-    for (const id of ids) {
-      if (!ghosts.has(id) && id !== C && this.isOpen(id)) {
-        const sub = this.nestIn(id)
-        subs.set(id, sub)
-        sizes.set(id, blockSize(N.get(id), sub))
-      } else sizes.set(id, nodeSize(N.get(id)))
-    }
     const side = this.outerSides(ids, links)
     // Inside a container, its own parts stay in the middle columns even when they look external
     // (another scope's system the container includes): an outer column would pull the frame over
@@ -1942,7 +1937,18 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const calls = links.filter((l) => l.a === g).length
       side.set(g, calls >= links.filter((l) => l.b === g).length ? 'left' : 'right')
     }
-    const L = this.bestLayout(ids, laid, (id) => sizes.get(id), { side, compact: C ? new Set(kids) : undefined })
+    const o = { side, compact: C ? new Set(kids) : undefined }
+    // A container opened in place is a block holding its parts' own layout.
+    const subs = new Map()
+    const sizes = new Map()
+    for (const id of ids) {
+      if (!ghosts.has(id) && id !== C && this.isOpen(id)) {
+        const sub = this.nestIn(id)
+        subs.set(id, sub)
+        sizes.set(id, blockSize(N.get(id), sub))
+      } else sizes.set(id, nodeSize(N.get(id)))
+    }
+    const L = this.layLevel(this.levelDir(C, ids, laid, o), ids, laid, (id) => sizes.get(id), o)
     // Inside a container: frame its parts, so the grouping stays visible after drilling in.
     const frames = C && kids.length ? [frameAround(L, kids, C)] : undefined
     // The frame stands in for the container: its own edges run to and from the frame's border.
@@ -2037,17 +2043,43 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return side
   }
 
-  // Lay out left-to-right and top-to-bottom; keep whichever needs less shrinking to fit the width.
-  // Measure the whole body, not the stage: the details panel narrows the stage while it is open, and
-  // the direction must not flip when something is selected or deselected.
-  bestLayout(ids, links, size, o = {}) {
+  // The width the map has to fit. Measure the whole body, not the stage: the details panel narrows
+  // the stage while it is open, and the layout must not change when something is selected or deselected.
+  mapWidth() {
     const body = this.$.stage.closest('.body')
-    const avail = Math.max(320, ((body && body.clientWidth) || this.clientWidth || 800) - 24)
+    return Math.max(320, ((body && body.clientWidth) || this.clientWidth || 800) - 24)
+  }
+
+  layLevel(dir, ids, links, size, o) {
     const wide = this.s.protocols ? 40 : 0 // room for labels between columns
-    const lr = layered(ids, links, { ...o, dir: 'LR', size, gapRank: 64 + wide })
-    const tb = layered(ids, links, { ...o, dir: 'TB', size, gapRank: 44 + wide / 2 })
-    const fit = (L) => Math.min(1, avail / Math.max(1, L.w))
-    return fit(tb) > fit(lr) + 0.05 ? tb : lr
+    return layered(ids, links, { ...o, dir, size, gapRank: dir === 'LR' ? 64 + wide : 44 + wide / 2 })
+  }
+
+  // The level's direction: left to right or top to bottom, whichever needs less shrinking to fit the
+  // width with every container closed. It is chosen once per level of a model and kept: opening a
+  // container in place or switching a toggle grows the picture without turning it on its side. Only a
+  // new model (audience, Changes) or a big change in width chooses again, and then the direction the
+  // level had last stays unless it no longer fits well: left to right turns only when it would shrink
+  // below 75% and top to bottom fits clearly better; top to bottom turns back once left to right fits.
+  levelDir(C, ids, links, o) {
+    if (!this._dirs.has(this.m)) this._dirs.set(this.m, new Map())
+    const dirs = this._dirs.get(this.m)
+    const key = C || ''
+    if (!dirs.has(key)) {
+      const avail = this.mapWidth()
+      const closed = (id) => nodeSize(this.m.N.get(id))
+      const fit = (dir) => Math.min(1, avail / Math.max(1, this.layLevel(dir, ids, links, closed, o).w))
+      const lr = fit('LR')
+      const tb = fit('TB')
+      const prev = this._lastDir.get(key)
+      let dir
+      if (prev === 'LR') dir = lr < 0.75 && tb > lr + 0.15 ? 'TB' : 'LR'
+      else if (prev === 'TB') dir = lr >= 0.95 ? 'LR' : 'TB'
+      else dir = tb > lr + 0.05 ? 'TB' : 'LR'
+      dirs.set(key, dir)
+      this._lastDir.set(key, dir)
+    }
+    return dirs.get(key)
   }
 
   // The containers drawn as one lifeline in this flow: the reader's choice for it, else the flow's own list.
