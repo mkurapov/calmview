@@ -2179,7 +2179,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const GAP = 14 // between lifeline columns
     const PAD = 16 // a band's inset around its columns
     const TITLE = 30 // height of one band's title row, with the gap above the band nested in it
-    const FOOT = 10 // a band's inset below the one nested in it
     const SQ = 16 // room for a band's squash toggle
     const sizes = new Map()
     for (const id of new Set([...ids, ...framed])) {
@@ -2297,12 +2296,15 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       return row
     })
     const bottom = y + 8
+    // Bands are drawn only in the heads strip, open at the bottom: they run past its edge and are cut
+    // off there, so below the heads only the lifelines run down (a band's sides would read as more lifelines).
     for (const f of frames) {
       f.y = f.d * TITLE
-      f.h = bottom + (depth - f.d) * FOOT - f.y
+      f.h = headTop + headH + HEAD_GAP + 20 - f.y
     }
-    const H = bottom + depth * FOOT
-    return { kind: 'seq', ids: [...cols.keys()], cols, sizes, frames, framed, squashed: new Set([...cols.keys()].filter((id) => sq.has(id))), rows, notes, phases, hops, headTop, headH, bottom, W, H }
+    const gap = HEAD_GAP
+    const H = bottom
+    return { kind: 'seq', ids: [...cols.keys()], cols, sizes, frames, framed, squashed: new Set([...cols.keys()].filter((id) => sq.has(id))), rows, notes, phases, hops, headTop, headH, gap, bottom, W, H }
   }
 
   renderSeq(view, flow) {
@@ -2325,15 +2327,15 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       out.push(`<g class="squash" data-squash="${esc(f.id)}" tabindex="0" role="button" aria-label="${esc(`Squash ${n.name} into one lifeline`)}"><title>Squash ${esc(n.name)} into one lifeline</title><rect x="${r1(f.x + 4)}" y="${r1(f.y + 2)}" width="20" height="20" fill="transparent"/><text x="${r1(f.x + 14)}" y="${r1(f.y + 16)}" text-anchor="middle">⊟</text></g>`)
     }
     // The heads go in their own strip above the diagram, so they can stay pinned while the steps
-    // scroll under them. The bands are drawn in both; each half shows its own part of them.
-    const heads = out.slice(1)
+    // scroll under them. The bands are drawn there only, cut off at the strip's bottom edge.
+    const heads = out.splice(1)
     // Lifelines and their heads; the current step's two stay at full strength.
     const lifeTop = view.headTop + view.headH
     for (const [id, c] of view.cols) {
       const on = active && (active.from === id || active.to === id) ? ' on' : ''
       out.push(`<line class="life${on}" x1="${r1(c.cx)}" y1="${r1(lifeTop)}" x2="${r1(c.cx)}" y2="${r1(view.bottom)}"/>`)
       // The stub of it in the heads strip's bottom gap, so the line runs on unbroken.
-      heads.push(`<line class="life${on}" x1="${r1(c.cx)}" y1="${r1(lifeTop)}" x2="${r1(c.cx)}" y2="${r1(lifeTop + HEAD_GAP)}"/>`)
+      heads.push(`<line class="life${on}" x1="${r1(c.cx)}" y1="${r1(lifeTop)}" x2="${r1(c.cx)}" y2="${r1(lifeTop + view.gap)}"/>`)
     }
     // Active row: a tinted stripe across the whole width, over the lifelines so none run through it.
     if (active) out.push(`<rect class="seq-cur" x="${-pad / 2}" y="${r1(active.y)}" width="${r1(view.W + pad)}" height="${r1(active.h)}" rx="6"/>`)
@@ -2395,7 +2397,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         ${r.from === r.to ? '' : `<circle class="dot" cx="${r1(r.ax)}" cy="${r1(ay)}" r="2.5"/>`}
         <text class="seq-label" text-anchor="middle">${label}</text>${r.proto ? (r.from === r.to ? `<text class="seq-proto" x="${r1(r.ax + 38)}" y="${r1(ay - 6)}">${esc(r.proto)}</text>` : `<text class="seq-proto" x="${r1((r.ax + r.bx) / 2)}" y="${r1(ay + 14)}" text-anchor="middle">${esc(r.proto)}</text>`) : ''}</g>`)
     }
-    const cut = lifeTop + HEAD_GAP // where the heads strip ends and the diagram below it begins
+    const cut = lifeTop + view.gap // where the heads strip ends and the diagram below it begins
     // Little room above the heads, so they sit close under the flow's description: bands start at the
     // top and need only their stroke; with no band, the heads' badges stick up a few pixels.
     const top = view.headTop ? 2 : 8
