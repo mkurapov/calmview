@@ -1120,7 +1120,7 @@ const CSS = `
   --_surface: var(--calmview-surface, #ffffff);
   --_border: var(--calmview-border, #d1d9e0);
   --_edge: var(--calmview-edge, #8c959f);
-  --_accent: var(--calmview-accent, #0969da);
+  --_accent: var(--calmview-accent, #236cc1);
   --_radius: var(--calmview-radius, 8px);
   --_tint: color-mix(in srgb, var(--_accent) 10%, var(--_surface));
   --_pin-bg: var(--calmview-bg, var(--_surface));
@@ -1138,7 +1138,7 @@ const CSS = `
   --_surface: var(--calmview-surface, #151b23);
   --_border: var(--calmview-border, #3d444d);
   --_edge: var(--calmview-edge, #656c76);
-  --_accent: var(--calmview-accent, #4493f8);
+  --_accent: var(--calmview-accent, #5f99e4);
 }
 * { box-sizing: border-box; }
 button, select { font: inherit; font-size: 13px; color: var(--_fg); background: var(--_surface); border: 1px solid var(--_border); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
