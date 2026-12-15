@@ -1394,12 +1394,12 @@ const CSS = `
   outline: none;
 }
 :host([data-theme='dark']) {
-  --_fg: var(--calmview-fg, #e6edf3);
-  --_muted: var(--calmview-muted, #9198a1);
-  --_surface: var(--calmview-surface, #151b23);
-  --_border: var(--calmview-border, #3d444d);
-  --_edge: var(--calmview-edge, #656c76);
-  --_accent: var(--calmview-accent, #5f99e4);
+  --_fg: var(--calmview-fg, #ededed);
+  --_muted: var(--calmview-muted, #a0a0a0);
+  --_surface: var(--calmview-surface, #121212);
+  --_border: var(--calmview-border, #383838);
+  --_edge: var(--calmview-edge, #6e6e6e);
+  --_accent: var(--calmview-accent, #6ea3e8);
   --_hover: color-mix(in srgb, var(--_accent) 60%, var(--_surface));
   --_card: color-mix(in srgb, var(--_fg) 4%, var(--_surface));
   --_raise: 0 1px 6px rgb(0 0 0 / .28);

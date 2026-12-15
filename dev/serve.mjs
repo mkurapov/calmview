@@ -283,28 +283,33 @@ const page = async (params) => {
 <title>live: ${esc(model)}</title>
 <style>
   :root { color-scheme: light dark; scrollbar-gutter: stable; } /* a flow is taller than its map: the scrollbar it brings must not shift the page */
-  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: Canvas; color: CanvasText; }
+  /* In dark mode the map sits on its own darker panel, the viewer's dark background, on a lighter page. */
+  :root { --page: light-dark(#fff, #1c1c1c); --panel: light-dark(#fff, #121212); --ink: light-dark(#1f2328, #ededed); }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--page); color: var(--ink); }
   main { max-width: 1240px; margin: 0 auto; padding: 0 20px 48px; }
   /* Dev chrome only: one quiet line for the model, then the option tabs, pinned at the top. The
      viewer's own pinned toolbar and lifeline heads stop below it (--calmview-sticky-top). */
-  .live-top { position: sticky; top: 0; z-index: 10; display: flow-root; background: Canvas; padding: 16px 0; }
-  header { display: flex; gap: 8px; align-items: center; font-size: 12px; color: color-mix(in srgb, CanvasText 60%, Canvas); margin-bottom: 16px; }
-  header select { font: inherit; color: CanvasText; background: none; border: 0; padding: 2px 0; cursor: pointer; max-width: 40ch; field-sizing: content; margin-right: 4px; }
+  .live-top { position: sticky; top: 0; z-index: 10; display: flow-root; background: var(--page); padding: 16px 0; }
+  header { display: flex; gap: 8px; align-items: center; font-size: 12px; color: color-mix(in srgb, var(--ink) 60%, var(--page)); margin-bottom: 16px; }
+  header select { font: inherit; color: var(--ink); background: none; border: 0; padding: 2px 0; cursor: pointer; max-width: 40ch; field-sizing: content; margin-right: 4px; }
   #live-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   #live-status { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #16a34a; }
   #live-status.off { background: #dc2626; }
   /* The room before the map is the pinned header's own padding, not the map's margin, so once the
      viewer's toolbar pins under the tabs the two still read as one header instead of butting together. */
   header:last-child { margin-bottom: 0; }
-  .pp-tabs { display: flex; flex-wrap: wrap; column-gap: 24px; border-bottom: 1px solid color-mix(in srgb, CanvasText 12%, transparent); }
-  .pp-tab { display: inline-flex; align-items: center; gap: 6px; padding: 8px 0; margin-bottom: -1px; border-bottom: 2px solid transparent; color: color-mix(in srgb, CanvasText 62%, Canvas); text-decoration: none; font-size: 14px; }
-  .pp-tab:hover { color: CanvasText; }
-  .pp-tab[aria-current] { color: CanvasText; border-bottom-color: CanvasText; }
+  .pp-tabs { display: flex; flex-wrap: wrap; column-gap: 24px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); }
+  .pp-tab { display: inline-flex; align-items: center; gap: 6px; padding: 8px 0; margin-bottom: -1px; border-bottom: 2px solid transparent; color: color-mix(in srgb, var(--ink) 62%, var(--page)); text-decoration: none; font-size: 14px; }
+  .pp-tab:hover { color: var(--ink); }
+  .pp-tab[aria-current] { color: var(--ink); border-bottom-color: var(--ink); }
   .pp-tab:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; border-radius: 2px; }
   .pp-chip { font-size: 11px; font-weight: 600; color: #fff; border-radius: 999px; padding: 0 7px; background: #59636e; }
   .pp-chip.chosen { background: #1a7f37; } .pp-chip.rejected { background: #cf222e; }
   .pp-err { color: #cf222e; font-size: 13px; margin: 8px 0 0; }
-  calmview-map { --calmview-bg: Canvas; }
+  .live-map { background: var(--panel); }
+  @media (prefers-color-scheme: dark) { .live-map { border-radius: 10px; padding: 0 24px 24px; min-height: 640px; box-sizing: border-box; } }
+  @media (prefers-color-scheme: dark) and (max-width: 600px) { .live-map { padding: 0 12px 12px; } }
+  calmview-map { --calmview-bg: var(--panel); }
   ${css}
 </style>
 </head>
@@ -318,7 +323,7 @@ const page = async (params) => {
 </header>
 ${group ? proposalHtml(group, model) : ""}
 </div>
-<calmview-map src="/__model/${encodeURIComponent(model)}?t=${t}"${baseAttr} deep-links pin-steps></calmview-map>
+<div class="live-map"><calmview-map src="/__model/${encodeURIComponent(model)}?t=${t}"${baseAttr} deep-links pin-steps></calmview-map></div>
 </main>
 <script type="module">
 import '/viewer/calmview.js?t=${t}'
