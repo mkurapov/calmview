@@ -283,8 +283,8 @@ const page = async (params) => {
 <title>live: ${esc(model)}</title>
 <style>
   :root { color-scheme: light dark; scrollbar-gutter: stable; } /* a flow is taller than its map: the scrollbar it brings must not shift the page */
-  /* In dark mode the map sits on its own darker panel, the viewer's dark background, on a lighter page. */
-  :root { --page: light-dark(#fff, #1c1c1c); --panel: light-dark(#fff, #121212); --ink: light-dark(#1f2328, #ededed); }
+  /* In dark mode the whole page is the viewer's own dark background. */
+  :root { --page: light-dark(#fff, #121212); --ink: light-dark(#1f2328, #ededed); }
   body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--page); color: var(--ink); }
   main { max-width: 1240px; margin: 0 auto; padding: 0 20px 48px; }
   /* Dev chrome only: one quiet line for the model, then the option tabs, pinned at the top. The
@@ -306,10 +306,7 @@ const page = async (params) => {
   .pp-chip { font-size: 11px; font-weight: 600; color: #fff; border-radius: 999px; padding: 0 7px; background: #59636e; }
   .pp-chip.chosen { background: #1a7f37; } .pp-chip.rejected { background: #cf222e; }
   .pp-err { color: #cf222e; font-size: 13px; margin: 8px 0 0; }
-  .live-map { background: var(--panel); }
-  @media (prefers-color-scheme: dark) { .live-map { border-radius: 10px; padding: 0 24px 24px; min-height: 640px; box-sizing: border-box; } }
-  @media (prefers-color-scheme: dark) and (max-width: 600px) { .live-map { padding: 0 12px 12px; } }
-  calmview-map { --calmview-bg: var(--panel); }
+  calmview-map { --calmview-bg: var(--page); }
   ${css}
 </style>
 </head>
@@ -323,7 +320,7 @@ const page = async (params) => {
 </header>
 ${group ? proposalHtml(group, model) : ""}
 </div>
-<div class="live-map"><calmview-map src="/__model/${encodeURIComponent(model)}?t=${t}"${baseAttr} deep-links pin-steps></calmview-map></div>
+<calmview-map src="/__model/${encodeURIComponent(model)}?t=${t}"${baseAttr} deep-links pin-steps></calmview-map>
 </main>
 <script type="module">
 import '/viewer/calmview.js?t=${t}'
