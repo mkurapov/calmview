@@ -1575,11 +1575,11 @@ button:disabled { opacity: .4; cursor: default; }
 .band:hover rect { stroke: var(--_border); }
 .fold { cursor: pointer; }
 .fold rect { stroke: none; }
-.fold path { fill: none; stroke: var(--_muted); stroke-width: 1; }
+.fold path { fill: none; stroke: var(--_muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .fold:hover path, .fold:focus-visible path { stroke: var(--_accent); }
 .fold:focus { outline: none; }
 .squash { cursor: pointer; }
-.squash path { fill: none; stroke: var(--_muted); stroke-width: 1; }
+.squash path { fill: none; stroke: var(--_muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .squash:hover path, .squash:focus-visible path { stroke: var(--_accent); }
 .squash:focus { outline: none; }
 .node.squashed { cursor: pointer; }
@@ -2771,7 +2771,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
           : `M${r1(r.ax)},${r1(ay)} L${r1(r.bx)},${r1(ay)}`
       const ty = r.y + 17
       const label = r.lines.map((l, k) => `<tspan x="${r1(r.lx)}" y="${r1(ty + k * LINE)}">${esc(l)}</tspan>`).join('')
-      // A chevron button past the arrowhead: down shows the steps folded under this one, up hides them.
+      // A chevron button past the arrowhead: right while the steps under this one are folded, down once they show.
       // No count on it: next to numbered steps it reads as a step number, so only the tip has it.
       let fold = ''
       if (r.fold) {
@@ -2779,9 +2779,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         const right = self || r.bx > r.ax
         const cx = self ? r.ax + 46 : right ? r.bx + 16 : r.bx - 16
         const cy = self ? ay - 10 : ay
-        const tip = r.fold.open ? -1.75 : 1.75 // which way the chevron points
+        const chev = r.fold.open ? `M${r1(cx - 3.5)},${r1(cy - 1.75)} l3.5,3.5 l3.5,-3.5` : `M${r1(cx - 1.75)},${r1(cy - 3.5)} l3.5,3.5 l-3.5,3.5`
         const what = `${r.fold.open ? 'Hide' : 'Show'} the ${r.fold.n > 1 ? `${r.fold.n} steps` : 'step'} under step ${r.step.num}`
-        fold = `<g class="seq-fold${r.fold.open ? ' open' : ''}" data-unfold="${r.step.fi}" tabindex="0" role="button" aria-expanded="${r.fold.open}" aria-label="${esc(what)}"><title>${esc(what)}</title><rect class="hit" x="${r1(cx - 12)}" y="${r1(cy - 12)}" width="24" height="24"/><circle cx="${r1(cx)}" cy="${r1(cy)}" r="8"/><path class="chev" d="M${r1(cx - 3.5)},${r1(cy - tip)} L${r1(cx)},${r1(cy + tip)} L${r1(cx + 3.5)},${r1(cy - tip)}"/></g>`
+        fold = `<g class="seq-fold${r.fold.open ? ' open' : ''}" data-unfold="${r.step.fi}" tabindex="0" role="button" aria-expanded="${r.fold.open}" aria-label="${esc(what)}"><title>${esc(what)}</title><rect class="hit" x="${r1(cx - 12)}" y="${r1(cy - 12)}" width="24" height="24"/><circle cx="${r1(cx)}" cy="${r1(cy)}" r="8"/><path class="chev" d="${chev}"/></g>`
       }
       // The plate's size is estimated here and fitted to the drawn text below.
       const tw = Math.max(...r.lines.map((l) => l.length)) * 6.6
@@ -3761,12 +3761,10 @@ function protocolLabel(es) {
   return [...set].join(', ')
 }
 
-// The collapse icon (a box with a bar) centred on a point, over a larger transparent hit area. Drawn rather
-// than typed as ⊟, whose height on the line depends on the font it falls back to, so it lines up with the title.
-const ICON = 9
+// The collapse arrow (a chevron pointing down at the open contents) centred on a point, over a larger transparent
+// hit area. Drawn rather than typed, so it lines up with the title whatever font the page falls back to.
 function collapseIcon(x, y) {
-  const h = ICON / 2
-  return `<rect x="${r1(x - 10)}" y="${r1(y - 10)}" width="20" height="20" fill="transparent"/><path d="M${r1(x - h)},${r1(y - h)} h${ICON} v${ICON} h${-ICON} z m0,${h} h${ICON}"/>`
+  return `<rect x="${r1(x - 10)}" y="${r1(y - 10)}" width="20" height="20" fill="transparent"/><path d="M${r1(x - 4)},${r1(y - 2)} l4,4 l4,-4"/>`
 }
 
 // The icon before the title of a container opened in place on the map, which closes it: the same one
