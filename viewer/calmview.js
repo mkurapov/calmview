@@ -1274,6 +1274,8 @@ const stepButtons = (at, first, last) =>
 const COMPACT = 720 // px: a viewer narrower than this stacks its toolbar, as on a phone
 const HEAD_GAP = 10 // room below the pinned heads, so the boxes don't sit on the strip's edge
 const FADE = 220 // ms for an arrow on the map to light up or settle back
+const SLIDE = 280 // ms for the panel to slide out, and for the diagram to glide to its new place
+const SLIDE_EASE = 'cubic-bezier(.3, 0, .2, 1)'
 const MK_REF = r1(9 - (MK_TRIM * 10) / MK_SIZE)
 // The × on the buttons that leave a flow and close the panel.
 const CROSS = `<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1,1 L9,9 M9,1 L1,9"/></svg>`
@@ -1516,9 +1518,20 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .resize:hover::after, .resize.drag::after, .resize:focus-visible::after { background: var(--_accent); }
 .resize:focus-visible { outline: none; }
 :host(.narrow) .resize { display: none; }
-/* A flow too wide for its column scrolls sideways; the handle then lies over the diagram's edge instead
-   of beside it, so the diagram runs up to the panel's hairline rather than being cut off short of it. */
-:host(.xscroll) .resize { margin-left: -9px; z-index: 7; }
+/* The panel covers the diagram's right side instead of shrinking it, and the covered part scrolls into view.
+   The handle then lies over the diagram's edge instead of beside it, so the diagram runs up to the panel's
+   hairline, and fades out there while there is more to scroll to. Under the toolbar when that pins. */
+:host(.xscroll) .resize { margin-left: -9px; z-index: 5; }
+.resize::before { content: ''; position: absolute; top: 0; bottom: 0; right: 0; width: 36px; pointer-events: none; background: linear-gradient(to right, transparent, var(--_pin-bg)); opacity: 0; transition: opacity .12s; }
+:host(.xscroll.more) .resize::before { opacity: 1; }
+/* A panel slides in and out over the diagram. While it comes in, the diagram is still drawn up to the full
+   width (--_in is the panel's), with as much padding so that it can't scroll further than it will at rest.
+   A closed one slides out over a diagram that already has the full width back. */
+.body:is(.entering, .leaving) { position: relative; overflow-x: clip; }
+.body.entering :is(.stage, .heads) { width: calc(100% + var(--_in)); padding-right: var(--_in); }
+.body.entering .panel { position: relative; z-index: 5; }
+:host(.more) .body.entering .resize::before { opacity: 0; }
+.panel.leaving { position: absolute; top: 0; bottom: 0; right: 0; z-index: 5; max-width: none; pointer-events: none; }
 :host(.narrow) .pin { position: static; max-height: none; overflow: visible; padding-left: 0; padding-right: 0; }
 :host(.narrow) .body { flex-direction: column; }
 :host(.narrow) .panel { flex-basis: auto; max-width: none; min-width: 0; width: 100%; border-left: 0; border-top: 1px solid var(--_border); }
@@ -1842,6 +1855,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.hsvg.addEventListener('pointerout', () => this.hideTip())
     this.$.stage.addEventListener('scroll', () => {
       this.$.heads.scrollLeft = this.$.stage.scrollLeft
+      this.markMore()
       this.pinPhase()
     }, { passive: true })
     // The pinned phase follows whatever scrolls the page: the window or a box around the map.
@@ -2976,6 +2990,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (!this.m) return
     this.hideTip()
     const hadFocus = !!this.shadowRoot.activeElement
+    const before = this.place()
+    const wasDocked = this.docked()
     const wasPinned = this.classList.contains('long')
     const s = this.s
     for (const b of this.$.toggles.querySelectorAll('button[data-t]')) b.setAttribute('aria-pressed', String(!!s[this.toggleKey(b)]))
@@ -3009,19 +3025,16 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       // Opening a flow at its first step leaves the page where it is, unless the heads would cover that step.
       const opened = this._shownStep == null && s.step === 0
       if (row && this.classList.contains('long') && !(opened && row.getBoundingClientRect().top >= this.$.heads.getBoundingClientRect().bottom)) this.scrollStepToTop(row)
-      else if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' })
-      // And sideways, when the flow is wider than the page: bring the step's arrow and text into view.
-      const st = this.$.stage
-      if (row && st.scrollWidth > st.clientWidth) {
-        const box = [row.querySelector('.line'), row.querySelector('.seq-label')].map((e) => e.getBoundingClientRect())
-        const view = st.getBoundingClientRect()
-        const left = Math.min(...box.map((b) => b.left)) - view.left
-        const right = Math.max(...box.map((b) => b.right)) - view.left
-        const M = 24
-        if (right - left > st.clientWidth - 2 * M || left < M) st.scrollLeft += left - M
-        else if (right > st.clientWidth - M) st.scrollLeft += right - st.clientWidth + M
+      else if (row && row.scrollIntoView) {
+        // Up or down only: showSelection() below sees to sideways.
+        const x = this.$.stage.scrollLeft
+        row.scrollIntoView({ block: 'nearest' })
+        this.$.stage.scrollLeft = x
       }
     }
+    this.showSelection()
+    this.glide(before)
+    if (before) this.openPanel(wasDocked)
     // Leaving a flow scrolled down: its toolbar was pinned, so bring the map's to the same place.
     if (!seq && wasPinned && write) this.scrollToStart()
     this._shownStep = seq ? s.step : null
@@ -3031,6 +3044,61 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const at = this.shadowRoot.activeElement
     if (hadFocus && !(at && at.getClientRects().length)) this.focus({ preventScroll: true })
     if (write) this.writeHash()
+  }
+
+  // Sideways, brings the current step or what is selected on the map out from behind the panel, or in from
+  // past the edge of a diagram wider than the page, moving the diagram no further than that takes. Only when
+  // the step, the selection or the panel changes, so it doesn't undo the reader's own scrolling.
+  showSelection(force) {
+    const s = this.s
+    const key = JSON.stringify([s.flow, s.flow ? s.step : s.node || s.edge, this.docked()])
+    if (key === this._shownSel && !force) return
+    this._shownSel = key
+    const st = this.$.stage
+    if (st.scrollWidth <= st.clientWidth) return
+    const els = this.$.svg.querySelectorAll(s.flow ? `.seq-msg[data-step="${s.step}"] :is(.line, .seq-label)` : s.node ? '.node.selected .shape, .frame.selected rect' : '.wire.selected')
+    if (!els.length) return
+    const boxes = [...els].map((e) => e.getBoundingClientRect())
+    const view = st.getBoundingClientRect()
+    const left = Math.min(...boxes.map((b) => b.left)) - view.left
+    const right = Math.max(...boxes.map((b) => b.right)) - view.left
+    const M = 24
+    if (right - left > st.clientWidth - 2 * M || left < M) st.scrollLeft += left - M
+    else if (right > st.clientWidth - M) st.scrollLeft += right - st.clientWidth + M
+  }
+
+  // Whether a panel is open beside the diagram, rather than under it.
+  docked() {
+    return !this.$.resize.hidden && !this.classList.contains('narrow')
+  }
+
+  // Where the diagram is on screen, mid-glide included, and what it shows. Ends a glide under way, so that
+  // whatever is measured next is measured where the diagram comes to rest.
+  place() {
+    const { svg } = this.$
+    const at = this.view && { x: svg.getBoundingClientRect().left - this.getBoundingClientRect().left, what: this.drawn() }
+    for (const a of this._glides || []) a.cancel()
+    this._glides = null
+    return at
+  }
+  drawn() {
+    return `${this.s.flow} ${this._dims && this._dims.w} ${this.$.svg.getAttribute('width')}`
+  }
+
+  // Opening or closing the panel, or selecting something, can put the diagram elsewhere sideways: it glides
+  // there from where it was. Not when the drawing itself changed, as there is nothing to follow then.
+  glide(from) {
+    if (!from || from.what !== this.drawn() || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const { svg, hsvg } = this.$
+    const by = from.x - (svg.getBoundingClientRect().left - this.getBoundingClientRect().left)
+    if (Math.abs(by) < 1) return
+    this._glides = [svg, hsvg].map((el) => el.animate([{ transform: `translateX(${by}px)` }, { transform: 'none' }], { duration: SLIDE, easing: SLIDE_EASE }))
+  }
+
+  // Whether the diagram goes on behind the panel, which its edge then shows.
+  markMore() {
+    const st = this.$.stage
+    this.classList.toggle('more', st.scrollWidth - st.clientWidth - st.scrollLeft > 1)
   }
 
   // What scrolls the page: a scrolling box around the map, or null for the window.
@@ -3376,15 +3444,24 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.classList.toggle('narrow', small && (this.$.resize.hidden || room < 260))
     if (small && !this.$.resize.hidden && room >= 260) this.$.panel.style.setProperty('--_pfit', `${Math.floor(room)}px`)
     else this.$.panel.style.removeProperty('--_pfit')
-    // The width the stage has with no gap before the panel: the handle's width and margin, while docked.
-    const gap = this.$.resize.hidden || this.classList.contains('narrow') ? 0 : 16
-    const full = this.$.stage.clientWidth + (this.classList.contains('xscroll') ? 0 : gap)
-    this.classList.toggle('xscroll', !!gap && this.classList.contains('seq') && this._dims.w * 0.85 > full - 2)
-    const avail = Math.max(200, this.$.stage.clientWidth - 2)
+    // The diagram is sized and centred in the width it has with no panel open, so opening or closing one
+    // changes neither its size nor its place: the panel covers its right side (see showSelection). Except on
+    // a proposal's map with Details on, where a panel is always open, its summary with nothing selected:
+    // there the diagram is sized beside the panel, so that the whole map shows.
+    const docked = this.docked()
+    const stage = this.$.stage
+    const beside = this.$.body.clientWidth - this.$.panel.offsetWidth - 16
+    const always = !this.s.flow && this._diff && this.s.details
+    const full = !docked ? stage.clientWidth : always ? beside : this.$.body.clientWidth
+    const avail = Math.max(200, full - 2)
     const scale = Math.max(floor, Math.min(1, avail / this._dims.w))
     const w = String(Math.round(this._dims.w * scale))
     this.$.svg.setAttribute('width', w)
     this.$.svg.setAttribute('height', String(Math.round(this._dims.h * scale)))
+    const left = Math.max(0, Math.floor((full - w) / 2))
+    for (const el of [this.$.svg, this.$.hsvg]) el.style.margin = `0 0 0 ${left}px`
+    this.classList.toggle('xscroll', docked && left + Number(w) > beside)
+    this.markMore()
     const head = this._dims.head || 0
     if (!head) {
       this.$.heads.hidden = true
@@ -3463,7 +3540,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (at == null) return
     // The name starts where its heading does in the diagram, however the diagram is centred, scaled
     // down or scrolled sideways.
-    const x = head.getBoundingClientRect().left - pp.parentNode.getBoundingClientRect().left
+    // Measured from the drawing's own edge, so that a glide under way doesn't count.
+    const svg = this.$.svg
+    const x = head.getBoundingClientRect().left - svg.getBoundingClientRect().left + parseFloat(svg.style.marginLeft || 0) - this.$.stage.scrollLeft
     pp.style.paddingLeft = `${Math.max(0, x).toFixed(1)}px`
     const p = this.view && this.view.phases && this.view.phases.find((x) => String(x.at) === at)
     pp.classList.toggle('current', !!p && this.s.step >= p.at && this.s.step < p.end)
@@ -3478,6 +3557,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   renderPanel(view, flow) {
     const p = this.$.panel
     const seq = view.kind === 'seq'
+    const same = p.classList.contains('steps') === seq
     p.classList.toggle('steps', seq)
     let html = ''
     if (seq) {
@@ -3488,11 +3568,61 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (t) html = this.edgePanel(t)
       else if (this._diff && this.s.details) html = this.proposalPanel()
     }
+    if (!html && same && this.docked()) return this.closePanel()
+    if (!html && this._leaving && same) return
+    this.endSlide()
     p.hidden = this.$.resize.hidden = !html
     p.parentElement.classList.toggle('docked', !!html)
     p.innerHTML = html && `<div class="pin">${html}</div>`
     // A new step starts at the top of its details; a node or connection keeps where it was scrolled.
     if (html && seq) p.firstElementChild.scrollTop = 0
+  }
+
+  // Slides a panel in that has just opened beside the diagram.
+  openPanel(wasDocked) {
+    if (wasDocked || !this.docked() || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const p = this.$.panel
+    const { body } = this.$
+    body.style.setProperty('--_in', `${p.offsetWidth + 16}px`)
+    body.classList.add('entering')
+    this._entering = p.animate([{ transform: 'translateX(100%)' }, { transform: 'none' }], { duration: SLIDE, easing: SLIDE_EASE })
+    this._entering.onfinish = () => this.endSlide()
+  }
+  // Closes a docked panel: the diagram gets the full width back at once, and the panel, now lying over it,
+  // slides out to the right.
+  closePanel() {
+    const p = this.$.panel
+    this.endSlide()
+    const w = p.offsetWidth
+    // Its buttons are going, so they can't keep the focus; update() moves it to the viewer.
+    if (p.contains(this.shadowRoot.activeElement)) this.shadowRoot.activeElement.blur()
+    this.$.resize.hidden = true
+    this.$.body.classList.remove('docked')
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return this.endSlide(true)
+    this.$.body.classList.add('leaving')
+    p.classList.add('leaving')
+    p.style.width = `${w}px`
+    p.inert = true
+    this._leaving = p.animate([{ transform: 'none' }, { transform: 'translateX(100%)' }], { duration: SLIDE, easing: SLIDE_EASE, fill: 'forwards' })
+    this._leaving.onfinish = () => this.endSlide(true)
+  }
+  // Clears up after a panel that slid in or out: emptied when it is gone, or kept for one opened meanwhile.
+  endSlide(gone) {
+    const p = this.$.panel
+    for (const a of [this._entering, this._leaving]) {
+      if (!a) continue
+      a.onfinish = null
+      a.cancel()
+    }
+    this._entering = this._leaving = null
+    this.$.body.classList.remove('entering', 'leaving')
+    p.classList.remove('leaving')
+    p.style.width = ''
+    p.inert = false
+    if (gone) {
+      p.hidden = true
+      p.innerHTML = ''
+    }
   }
 
   // Step details: in a flow whose steps have details, the panel follows the current step: the
@@ -3519,7 +3649,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // The side panel's width: dragged by its edge, or by the arrow keys when the edge has focus, between
   // 260 px and 60% of the viewer; a double-click puts each kind of panel back to its own width. One width
   // for every panel, kept in localStorage, so it holds across views, flows, reloads and every viewer on
-  // the site. The diagram refits as it moves.
+  // the site. The diagram keeps its size, and once the edge is let go what is selected is brought back into view.
   initResize() {
     const KEY = 'calmview:panel-width'
     const h = this.$.resize
@@ -3552,6 +3682,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         h.removeEventListener('pointerup', up)
         h.removeEventListener('pointercancel', up)
         set(w0 + x0 - ev.clientX, true)
+        const before = this.place()
+        this.fit()
+        this.showSelection(true)
+        this.glide(before)
       }
       h.addEventListener('pointermove', move)
       h.addEventListener('pointerup', up)
