@@ -8,12 +8,12 @@
 // audience="<view id>" (show one audience view from metadata.views and hide the picker),
 // view="<node id>" (open this container in place, and the ones around it, instead of the model's metadata.start),
 // step-width="<px>" (the narrowest a flow step's text wraps to in the sequence view; default 270),
-// pin-steps (in a flow, pin the toolbar, the flow's description, lifeline heads and the phase scrolled
-// into at the top and scroll each step up to just under them; meant for a page that is the map, so off by default).
+// pin-steps (in a flow, pin the toolbar, lifeline heads and the phase scrolled into at the top and scroll
+// each step up to just under them; on a phone, of the toolbar only its Back / Next row pins; meant for a page that is the map, so off by default).
 // Styling: CSS custom properties --calmview-font, --calmview-fg, --calmview-muted, --calmview-bg, --calmview-surface,
 // --calmview-border, --calmview-edge, --calmview-accent, --calmview-radius, --calmview-sticky-top (with pin-steps:
 // where the pinned toolbar and heads stop, below a host page's own sticky header);
-// ::part(toolbar|title|audience-select|flow-select|flow-exit|step-nav|toggles|canvas|panel|context).
+// ::part(toolbar|title|audience-select|flow-select|flow-start|flow-exit|step-nav|toggles|canvas|panel|context).
 
 const BROKER_RE = /kafka|nats|mqtt|rabbit|amqp|pub\/?sub|sqs|sns|eventbridge|kinesis|event ?hub|service ?bus/i
 const INFRA_TYPES = new Set(['database', 'network', 'data-asset'])
@@ -1266,6 +1266,10 @@ const r1 = (n) => Math.round(n * 10) / 10
 const MK_SIZE = 9
 const MK_TRIM = 4
 const PLATE = 4 // padding round a step label's plate
+const PICK_FLOW = 'Step through a flow'
+const stepButtons = (at, first, last) =>
+  `<button type="button" data-go="__prev" ${first ? 'disabled' : ''} aria-label="Back one step" title="Previous step (←)">← Back</button><span aria-live="polite">${at}</span><button type="button" data-go="__next" ${last ? 'disabled' : ''} aria-label="Next step" title="Next step (→)">Next →</button>`
+const COMPACT = 720 // px: a viewer narrower than this stacks its toolbar, as on a phone
 const HEAD_GAP = 10 // room below the pinned heads, so the boxes don't sit on the strip's edge
 const FADE = 220 // ms for an arrow on the map to light up or settle back
 const MK_REF = r1(9 - (MK_TRIM * 10) / MK_SIZE)
@@ -1376,6 +1380,9 @@ const CSS = `
      tags, code and toolbar hover. -under is the layer behind a grey box, and a folded step's button. */
   --_grey: color-mix(in srgb, var(--_fg) 9%, var(--_surface));
   --_grey-under: color-mix(in srgb, var(--_fg) 18%, var(--_surface));
+  /* The toolbar's card, and the soft shadow that lifts it off the page. */
+  --_card: var(--_surface);
+  --_raise: 0 1px 2px rgb(0 0 0 / .04), 0 2px 8px rgb(0 0 0 / .05);
   --_hover: color-mix(in srgb, var(--_accent) 35%, var(--_surface)); /* a hovered box's or group's outline; --_select is for selected */
   --_select: color-mix(in srgb, var(--_accent) 75%, var(--_surface)); /* a selected box, group or relationship on the map, and the current step's arrow in a flow: clear, but softer than the full accent */
   display: block;
@@ -1394,6 +1401,8 @@ const CSS = `
   --_edge: var(--calmview-edge, #656c76);
   --_accent: var(--calmview-accent, #5f99e4);
   --_hover: color-mix(in srgb, var(--_accent) 60%, var(--_surface));
+  --_card: color-mix(in srgb, var(--_fg) 4%, var(--_surface));
+  --_raise: 0 1px 6px rgb(0 0 0 / .28);
 }
 * { box-sizing: border-box; }
 button, select { font: inherit; font-size: 13px; color: var(--_fg); background: var(--_surface); border: 1px solid var(--_border); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
@@ -1411,33 +1420,61 @@ select {
 button:hover, select:hover { border-color: var(--_edge); }
 button:focus-visible, select:focus-visible, a:focus-visible, .node:focus-visible { outline: 2px solid var(--_accent); outline-offset: 2px; }
 a { color: var(--_accent); }
-.bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 4px 0 8px; }
-/* The toolbar's controls are plain text at rest; hover fills them lightly and a pressed toggle is tinted. */
-.bar :is(button, select) { background-color: transparent; border-color: transparent; border-radius: 10px; }
-.bar :is(button, select):hover:not(:disabled) { border-color: transparent; background-color: var(--_grey); }
-/* The title (Overview, or the open flow's name) takes what the tools leave and wraps its own text, so a
-   long flow name never pushes the tools onto a new line; the tools only drop below when it would get under 12rem. */
-.title { flex: 1 1 12rem; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 14px; min-width: 0; }
+/* The toolbar is one raised card over two rows: the title and the flow controls, then the description
+   and what the diagram shows. What the map and a flow share sits in the same place in both: the picker
+   and Protocols hold the right edge, the step buttons open to the picker's left, and the title and
+   description keep room for the longest ones (see reserveText), so the diagram starts level. The card is drawn behind the bar, inset from its
+   edges, so the bar itself stays opaque when it pins. */
+.bar { position: relative; isolation: isolate; padding: 20px 18px 24px; background: var(--_pin-bg); }
+.bar::before { content: ''; position: absolute; z-index: -1; inset: 8px 1px 12px; border: 1px solid var(--_border); border-radius: 14px; background: var(--_card); box-shadow: var(--_raise); }
+.row { display: flex; align-items: center; gap: 8px 20px; }
+.row + .row { flex-wrap: wrap; margin-top: 6px; }
+/* Every control has a faint outline, so it reads as a button. The next thing to do has a darker
+   one: picking a flow on the map (in bold, too), Next in a flow. */
+:is(.bar, .seqnav) :is(button, select) { min-height: 30px; background-color: transparent; border-color: var(--_border); border-radius: 10px; }
+:is(.bar, .seqnav) :is(button, select):hover:not(:disabled) { border-color: var(--_border); background-color: var(--_grey); }
+:host(:not(.seq)) .pick :is(select, .start), :host(:not(.seq)) .pick :is(select, .start):hover:not(:disabled), .seqnav [data-go='__next'], .seqnav [data-go='__next']:hover:not(:disabled) { border-color: var(--_edge); }
+:host(:not(.seq)) .pick :is(select, .start) { font-weight: 600; }
+/* The title (Overview, or the open flow's name) takes what the controls leave and wraps its own text. */
+.title { flex: 1 1 0; min-width: 0; min-height: var(--_title-h, 0px); align-content: center; font-size: 15px; }
 .title .here { font-weight: 600; }
-/* The flow picker ends the tools at a fixed width, with a slot after it kept for the exit button,
-   so it sits in the same place whether a flow is open or not. */
-.tools .pick { display: flex; gap: 4px; }
-.tools .pick[hidden] { display: none; }
-.tools select.flows { width: 230px; max-width: none; }
-.tools .exit { display: grid; place-items: center; width: 28px; padding: 0; visibility: hidden; color: var(--_muted); }
+.flow { flex: none; display: flex; align-items: center; gap: 20px; margin-left: auto; }
+/* The picker's slot is as wide as the longest flow name (--_pick-w, see sizePicker). On the map the picker
+   fills it; in a flow the flow's name and the exit button share it, so neither edge moves. */
+.pick { display: flex; width: var(--_pick-w, 264px); }
+.pick[hidden] { display: none; }
+.pick select, .pick .start { flex: 1 1 0; width: auto; min-width: 0; }
+.pick .start { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick .exit { display: none; }
 .exit svg, .close svg { width: 10px; height: 10px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
-:host(.seq) .tools .exit { visibility: visible; }
-:host(.seq) .tools .exit:hover { color: var(--_fg); }
-.tools { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.tools select { max-width: 230px; }
+:host(.seq) .pick { border: 1px solid var(--_border); border-radius: 10px; overflow: hidden; }
+:host(.seq) .pick :is(select, .exit) { min-height: 28px; border: 0; border-radius: 0; }
+:host(.seq) .pick .exit { display: grid; place-items: center; width: 35px; padding: 0; border-left: 1px solid var(--_border); color: var(--_muted); } /* 34 inside the divider: an even width puts the 10px cross on whole pixels, so it stays sharp */
+:host(.seq) .pick .exit:hover { color: var(--_fg); border-color: var(--_border); }
+/* The slot clips its corners, so a focus ring is drawn inside it. */
+:host(.seq) .pick :focus-visible { outline-offset: -2px; }
+:host(.seq) .pick select:focus-visible { border-radius: 9px 0 0 9px; }
+:host(.seq) .pick .exit:focus-visible { border-radius: 0 9px 9px 0; }
+/* The row keeps the room its picker and toggles need at its right end, along the toolbar's bottom. */
+.show { flex: 0 1 auto; align-self: flex-end; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-left: auto; }
+.show select { min-height: 28px; max-width: 230px; }
 /* View toggles: each its own button, apart from the others, so they read as independent on/off
-   switches (not tabs of one choice). A pressed one is tinted, with accent text and no outline. */
-.toggles { display: flex; align-items: center; gap: 4px; }
-.toggles button { color: var(--_muted); padding: 2px 10px; }
+   switches (not tabs of one choice). A pressed one is tinted, with accent text and outline. */
+.toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.toggles button { min-height: 28px; color: var(--_muted); padding: 2px 10px; }
 .toggles button:hover:not(:disabled) { color: var(--_fg); }
-.toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { color: var(--_accent); background: var(--_tint); border-color: transparent; }
-.toggles button[aria-pressed='true']:hover:not(:disabled) { background: var(--_tint-under); }
-.context { color: var(--_muted); font-size: 13px; margin: 0 0 8px; max-width: 72ch; }
+.toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { color: var(--_accent); background-color: var(--_tint); border-color: var(--_hover); }
+.toggles button[aria-pressed='true']:hover:not(:disabled) { background-color: var(--_tint-under); }
+.context { flex: 1 1 20rem; min-width: 0; min-height: var(--_about-h, 0px); max-width: 72ch; margin: 0; color: var(--_muted); font-size: 13px; }
+/* On a phone the toolbar stacks and the step buttons move out of it, to a row of their own right above the
+   diagram (see placeSteps): the one part of the toolbar that pins there. */
+:host(.compact) .row { flex-wrap: wrap; }
+:host(.compact) :is(.title, .flow, .context) { flex: 1 0 100%; }
+:host(.compact) .flow { min-width: 0; }
+:host(.compact) .pick { width: 100%; }
+:host(.compact) .show { margin-left: 0; }
+:host(.compact) :is(.toggles, [data-t='protocols']) { order: -1; } /* this row starts at the left, so the toggle both views share goes first */
+:host(.compact) .seqnav:not([hidden]) { justify-content: space-between; padding: 8px 0; background: var(--_pin-bg); }
 .body { display: flex; gap: 16px; align-items: flex-start; }
 .col { flex: 1 1 auto; min-width: 0; align-self: stretch; }
 .stage { position: relative; min-width: 0; overflow-x: auto; width: 100%; }
@@ -1447,14 +1484,13 @@ a { color: var(--_accent); }
 /* With pin-steps, a flow stepped through keeps the toolbar and the lifeline heads pinned at the
    top (below --calmview-sticky-top, for a host page with its own sticky header), and each step scrolls
    up to just under them. Opt-in: in someone else's article, pinning over their page is intrusive. */
-:host(.long) .bar { position: sticky; top: var(--calmview-sticky-top, 0px); z-index: 6; background: var(--_pin-bg); }
-:host(.long) .context { position: sticky; top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px)); z-index: 6; background: var(--_pin-bg); margin: 0; padding: 0 max(0px, calc(100% - 72ch)) 8px 0; max-width: none; }
-:host(.long) .heads { position: sticky; top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + var(--_ctx-h, 0px)); z-index: 5; background: var(--_pin-bg); box-shadow: 0 1px 0 var(--_border); } /* the line closes off the bands, which are cut at the strip's bottom edge */
+:host(.long:not(.compact)) .bar, :host(.long.compact) .seqnav { position: sticky; top: var(--calmview-sticky-top, 0px); z-index: 6; }
+:host(.long) .heads { position: sticky; top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px)); z-index: 5; background: var(--_pin-bg); box-shadow: 0 1px 0 var(--_border); } /* the line closes off the bands, which are cut at the strip's bottom edge */
 /* The phase a long flow has scrolled into stays pinned under the heads, like a section header,
    until the next phase's heading comes up to take its place. It hangs from a strip of no height,
    so showing it moves nothing. */
 .pwrap { display: none; }
-:host(.long) .pwrap { display: block; position: sticky; top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + var(--_ctx-h, 0px) + var(--_heads-h, 0px)); height: 0; z-index: 4; }
+:host(.long) .pwrap { display: block; position: sticky; top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + var(--_heads-h, 0px)); height: 0; z-index: 4; }
 .pphase { display: none; }
 :host(.long) .pphase.on { display: block; position: absolute; left: 0; right: 0; top: 0; padding: 4px 12px 6px; background: var(--_pin-bg); color: var(--_fg); font-size: var(--_pp-fs, 15px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 :host(.long) .pphase.current { color: var(--_accent); }
@@ -1470,8 +1506,8 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .body.docked { gap: 0; }
 .panel { contain: inline-size; --_pwd: 320px; --_pin-top: calc(var(--calmview-sticky-top, 0px) + 8px); flex: 0 0 var(--_pw, var(--_pwd)); max-width: min(var(--_pw, var(--_pwd)), 60%, var(--_pfit, 100%)); min-width: 260px; align-self: stretch; border-left: 1px solid var(--_border); background: var(--_surface); font-size: 13px; }
 .panel.steps { --_pwd: 400px; }
-:host(.long) .panel { --_pin-top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + var(--_ctx-h, 0px) + 8px); }
-:host(.long) .panel.steps { --_pin-top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + var(--_ctx-h, 0px)); }
+:host(.long) .panel { --_pin-top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + 8px); }
+:host(.long) .panel.steps { --_pin-top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px)); }
 .pin { position: sticky; top: var(--_pin-top); max-height: calc(100vh - var(--_pin-top) - 8px); overflow: auto; overscroll-behavior: contain; padding: 12px 16px; }
 .resize { flex: none; align-self: stretch; width: 9px; margin-left: 7px; cursor: col-resize; position: relative; touch-action: none; }
 .resize::after { content: ''; position: absolute; top: 0; bottom: 0; right: -1px; width: 3px; background: transparent; transition: background .12s; }
@@ -1508,7 +1544,7 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 :host(:not(.narrow)) .steps .pin { padding-top: 0; }
 :host(:not(.narrow)) .steps .phead { top: 0; margin-top: 0; padding: 4px 16px 8px; align-items: center; }
 :host(:not(.narrow)) .steps .phead h3 { margin: 0; }
-.phead h3 { flex: 1 1 auto; min-width: 0; }
+.phead h3 { flex: 1 1 auto; min-width: 0; line-height: 22px; } /* whole pixels, so the cross beside it is sharp */
 .phead h3 .chip { display: block; width: fit-content; margin: 4px 0 0; font-weight: 400; }
 .close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -8px -4px 0; border: 0; border-radius: 10px; padding: 0; background: none; color: var(--_muted); }
 :host(.narrow) .close { margin-right: 0; }
@@ -1570,9 +1606,9 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 @media (prefers-reduced-motion: reduce) { .rest, .wire { transition: none; } }
 .mk path { fill: var(--_edge); stroke: var(--_edge); stroke-width: 4; stroke-linejoin: round; }
 .mk.mk-accent path { fill: var(--_select); stroke: var(--_select); }
+.seqnav { display: flex; align-items: center; gap: 4px; color: var(--_muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .seqnav[hidden] { display: none; }
-.seqnav { display: inline-flex; align-items: center; gap: 6px; margin: 0 2px 0 6px; color: var(--_muted); font-size: 13px; font-variant-numeric: tabular-nums; }
-.seqnav button { color: var(--_fg); padding: 1px 8px; }
+.seqnav span { min-width: 6ch; text-align: center; } /* the same from 1 / 4 to 10 / 12, so the buttons stay put */
 button:disabled { opacity: .4; cursor: default; }
 .band { cursor: default; }
 .band:hover rect { stroke: var(--_border); }
@@ -1713,21 +1749,27 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (!this.hasAttribute('tabindex')) this.tabIndex = 0
     this.shadowRoot.innerHTML = `<style>${CSS}</style>
       <div class="bar" part="toolbar">
-        <div class="title" part="title breadcrumbs"></div>
-        <div class="tools">
-          <select class="aud" part="audience-select" aria-label="Audience" title="Who this view is for" hidden></select>
-          <div class="toggles" part="toggles" role="group" aria-label="Show on the diagram">
-            <button type="button" data-t="changes" aria-pressed="true" title="Mark what this option adds, changes and removes" hidden>Changes</button>
-            <button type="button" data-t="protocols" aria-pressed="false" title="Show protocols on connections and flow steps">Protocols</button>
-            <button type="button" data-t="details" aria-pressed="true" title="Show the details side panel" hidden>Details</button>
-            <button type="button" data-t="infra" aria-pressed="false" title="Show databases and message brokers">Infrastructure</button>
-            <button type="button" data-t="allSteps" aria-pressed="false" title="Unfold every step, implementation included" hidden>All steps</button>
+        <div class="row">
+          <div class="title" part="title breadcrumbs"></div>
+          <div class="flow">
+            <div class="seqnav" part="step-nav" role="group" aria-label="Steps" hidden></div>
+            <div class="pick"><button type="button" class="start" part="flow-start" data-go="__start" hidden></button><select class="flows" part="flow-select" aria-label="Step through a flow"></select><button type="button" class="exit" part="flow-exit" data-go="__exit-flow" aria-label="Exit flow" title="Exit flow (Esc)">${CROSS}</button></div>
           </div>
-          <span class="seqnav" part="step-nav" hidden></span>
-          <span class="pick"><select class="flows" part="flow-select" aria-label="Step through a flow"></select><button type="button" class="exit" part="flow-exit" data-go="__exit-flow" aria-label="Exit flow" title="Exit flow (Esc)" tabindex="-1">${CROSS}</button></span>
+        </div>
+        <div class="row">
+          <p class="context" part="context"></p>
+          <div class="show">
+            <select class="aud" part="audience-select" aria-label="Audience" title="Who this view is for" hidden></select>
+            <div class="toggles" part="toggles" role="group" aria-label="Show on the diagram">
+              <button type="button" data-t="changes" aria-pressed="true" title="Mark what this option adds, changes and removes" hidden>Changes</button>
+              <button type="button" data-t="details" aria-pressed="true" title="Show the details side panel" hidden>Details</button>
+              <button type="button" data-t="allSteps" aria-pressed="false" title="Unfold every step, implementation included" hidden>All steps</button>
+              <button type="button" data-t="infra" aria-pressed="false" title="Show databases and message brokers">Infrastructure</button>
+              <button type="button" data-t="protocols" aria-pressed="false" title="Show protocols on connections and flow steps">Protocols</button>
+            </div>
+          </div>
         </div>
       </div>
-      <p class="context" part="context"></p>
       <div class="body">
         <div class="col">
           <div class="heads" hidden><svg role="group" aria-label="Lifelines"></svg></div>
@@ -1739,10 +1781,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       </div>
       <div class="tail" aria-hidden="true"></div>`
     const $ = (q) => this.shadowRoot.querySelector(q)
-    this.$ = { bar: $('.bar'), title: $('.title'), seqnav: $('.seqnav'), pick: $('.pick'), exit: $('.exit'), flows: $('.flows'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), tail: $('.tail'), resize: $('.resize'), tip: $('.tip'), tools: $('.tools') }
+    this.$ = { bar: $('.bar'), title: $('.title'), seqnav: $('.seqnav'), pick: $('.pick'), start: $('.start'), flows: $('.flows'), flowctl: $('.flow'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), tail: $('.tail'), resize: $('.resize'), tip: $('.tip'), toggles: $('.toggles'), body: $('.body') }
 
-    this.$.tools.addEventListener('click', (e) => {
-      if (e.target.closest('button[data-go]')) return this.onGo(e)
+    // Each on its own, since on a phone the step buttons sit outside the toolbar.
+    for (const el of [this.$.seqnav, this.$.pick]) el.addEventListener('click', (e) => this.onGo(e))
+    this.$.toggles.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-t]')
       if (!b) return
       const t = b.dataset.t
@@ -1761,9 +1804,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       this.update()
     })
     this.$.flows.addEventListener('change', () => {
-      this.s.flow = this.$.flows.value || null
-      this.s.step = 0
-      this.s.node = this.s.edge = null
+      this.openFlow(this.$.flows.value || null)
       this.update()
     })
     this.$.svg.addEventListener('click', (e) => this.onCanvasClick(e))
@@ -1935,7 +1976,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         doc = this._docs.marked
       }
     }
-    this.$.tools.querySelector('button[data-t="changes"]').hidden = !this._diff
+    this.$.toggles.querySelector('button[data-t="changes"]').hidden = !this._diff
     this.doc = doc
     this.views = viewsOf(doc)
     const fixed = this.getAttribute('audience')
@@ -1981,9 +2022,71 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.aud.value = this.s.audience || ''
     // Ids differ between views (hidden nodes, merged connections), so start from the view's opening containers.
     Object.assign(this.s, { open: this.startOpen(), node: null, edge: null, flow: this.startFlow(), step: 0 })
-    this.$.flows.innerHTML =
-      `<option value="">Step through a flow…</option>` + this.m.flows.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')
-    this.$.pick.hidden = !this.m.flows.length
+    this.fillPicker()
+  }
+
+  // The flows to pick from. With only one there is nothing to choose, so on the map a plain button names
+  // it and opens it (see renderTitle).
+  fillPicker() {
+    const flows = this.m.flows
+    this.$.flows.innerHTML = `<option value="">${PICK_FLOW}</option>` + flows.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')
+    this.$.start.textContent = flows.length === 1 ? flows[0].name : ''
+    this.$.start.title = flows.length === 1 ? `${PICK_FLOW}: ${flows[0].name}` : ''
+    this.$.pick.hidden = !flows.length
+  }
+
+  // The picker's slot: the longest flow name in full, up to a cap and a third of a narrow toolbar. The
+  // same on the map and in every flow, so nothing beside it moves from one to the other.
+  sizePicker() {
+    if (!this.m.flows.length) return
+    const c = (this._measure ||= document.createElement('canvas').getContext('2d'))
+    c.font = `600 13px ${getComputedStyle(this).fontFamily}`
+    const text = Math.max(...[PICK_FLOW, ...this.m.flows.map((f) => f.name)].map((t) => c.measureText(t).width))
+    // Its padding and arrow, then the exit button.
+    this.style.setProperty('--_pick-w', `${Math.floor(Math.min(340, text + 46 + 35, this.clientWidth * 0.34))}px`)
+  }
+
+  // Room for the longest title and description of the map and every flow, as they wrap at this width, so
+  // the toolbar is as tall in all of them. Not on a phone, where it would cost too much of the screen.
+  reserveText() {
+    const { title, ctx, seqnav } = this.$
+    const compact = this.classList.contains('compact')
+    const key = compact ? 'compact' : this.clientWidth
+    if (this._reserved && this._reserved.m === this.m && this._reserved.key === key) return
+    this._reserved = { m: this.m, key }
+    for (const p of ['--_title-h', '--_about-h']) this.style.removeProperty(p)
+    if (compact || !this.m.flows.length) return
+    const was = { title: title.innerHTML, ctx: ctx.textContent, nav: seqnav.hidden }
+    const tallest = (el, texts) => Math.max(...texts.map((t) => ((el.textContent = t), el.getBoundingClientRect().height)))
+    const about = tallest(ctx, [this.m.desc, ...this.m.flows.map((f) => f.desc)].map((d) => firstSentence(d, 220)))
+    // A flow's title has the step buttons beside it.
+    if (!seqnav.innerHTML) seqnav.innerHTML = stepButtons('1 / 10')
+    seqnav.hidden = false
+    const span = document.createElement('span')
+    title.replaceChildren(span)
+    span.className = 'here'
+    const name = Math.max(...this.m.flows.map((f) => ((span.textContent = f.name), title.getBoundingClientRect().height)))
+    title.innerHTML = was.title
+    ctx.textContent = was.ctx
+    seqnav.hidden = was.nav
+    this.style.setProperty('--_title-h', `${Math.ceil(name)}px`)
+    this.style.setProperty('--_about-h', `${Math.ceil(about)}px`)
+  }
+
+  // On a phone the step buttons leave the toolbar for a row of their own above the diagram, so they can
+  // pin there while the rest scrolls away.
+  placeSteps() {
+    const compact = this.clientWidth < COMPACT
+    this.classList.toggle('compact', compact)
+    const nav = this.$.seqnav
+    if (compact === (nav.parentNode !== this.$.flowctl)) return
+    if (compact) this.$.body.before(nav)
+    else this.$.flowctl.prepend(nav)
+  }
+
+  // The part of the toolbar that pins with pin-steps.
+  pinnedBar() {
+    return this.classList.contains('compact') ? this.$.seqnav : this.$.bar
   }
 
   // The Changes toggle: with it off, a proposal draws as the system it would build, without
@@ -1998,9 +2101,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (s.node && !this.m.N.has(s.node)) s.node = null
     if (s.edge) s.edge = null
     if (s.flow && !this.m.flows.some((f) => f.id === s.flow)) s.flow = null
-    this.$.flows.innerHTML =
-      `<option value="">Step through a flow…</option>` + this.m.flows.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')
-    this.$.pick.hidden = !this.m.flows.length
+    this.fillPicker()
     this.$.flows.value = s.flow || ''
   }
 
@@ -2141,12 +2242,19 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       } catch {}
   }
 
-  // The step arrows and the exit button.
+  // Opens a flow at its first step, or with none goes back to the map.
+  openFlow(id) {
+    Object.assign(this.s, { flow: id, step: 0, node: null, edge: null })
+    this._shownStep = null
+  }
+
+  // The step buttons, the exit button and, with a single flow, the button that opens it.
   onGo(e) {
     const b = e.target.closest('button[data-go]')
     if (!b) return
     const go = b.dataset.go
     if (go === '__exit-flow') this.s.flow = null
+    else if (go === '__start') this.openFlow(this.m.flows[0].id)
     else if (go === '__prev') this.s.step--
     else if (go === '__next') this.s.step++
     this.update()
@@ -2825,8 +2933,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (!this.m) return
     this.hideTip()
     const hadFocus = !!this.shadowRoot.activeElement
+    const wasPinned = this.classList.contains('long')
     const s = this.s
-    for (const b of this.$.tools.querySelectorAll('button[data-t]')) b.setAttribute('aria-pressed', String(!!s[b.dataset.t]))
+    for (const b of this.$.toggles.querySelectorAll('button[data-t]')) b.setAttribute('aria-pressed', String(!!s[b.dataset.t]))
     this.$.flows.value = s.flow || ''
     const full = this.fullFlow()
     const flow = this.shownFlow(full)
@@ -2838,12 +2947,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const view = seq ? this.buildSeq(flow) : this.pinned(() => this.buildLevel(null))
     this.view = view
     // A flow draws every stop it uses, so Infrastructure does nothing there and doesn't show.
-    this.$.tools.querySelector('button[data-t="infra"]').hidden = !!flow
+    this.$.toggles.querySelector('button[data-t="infra"]').hidden = !!flow
     // Details only shows where there is a side panel to hide: a flow whose steps have details, or
     // a proposal's map, whose panel sums up the option.
-    const det = this.$.tools.querySelector('button[data-t="details"]')
+    const det = this.$.toggles.querySelector('button[data-t="details"]')
     det.hidden = flow ? !full.steps.some(hasDetails) : !this._diff
-    this.$.tools.querySelector('button[data-t="allSteps"]').hidden = !(flow && flow.deep)
+    this.$.toggles.querySelector('button[data-t="allSteps"]').hidden = !(flow && flow.deep)
     det.title = flow ? "Show the current step's details in a side panel: what it sends" : 'Show the side panel that sums up this option'
     if (seq) this.renderSeq(view, flow)
     else this.renderSvg(view)
@@ -2854,8 +2963,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (seq && this._shownStep !== s.step && (write || s.step > 0)) {
       const row = this.$.svg.querySelector(`.seq-msg[data-step="${s.step}"]`)
       // With pin-steps, the step goes to the top, under the pinned heads, so the steps after it show below.
-      // Opening a flow at its first step leaves the page where it is.
-      if (row && this.classList.contains('long') && !(this._shownStep == null && s.step === 0)) this.scrollStepToTop(row)
+      // Opening a flow at its first step leaves the page where it is, unless the heads would cover that step.
+      const opened = this._shownStep == null && s.step === 0
+      if (row && this.classList.contains('long') && !(opened && row.getBoundingClientRect().top >= this.$.heads.getBoundingClientRect().bottom)) this.scrollStepToTop(row)
       else if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' })
       // And sideways, when the flow is wider than the page: bring the step's arrow and text into view.
       const st = this.$.stage
@@ -2869,11 +2979,37 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         else if (right > st.clientWidth - M) st.scrollLeft += right - st.clientWidth + M
       }
     }
+    // Leaving a flow scrolled down: its toolbar was pinned, so bring the map's to the same place.
+    if (!seq && wasPinned && write) this.scrollToStart()
     this._shownStep = seq ? s.step : null
     // Re-rendering replaces the clicked step row, node or arrow; if it held focus, focus would fall
     // to the page body and the arrow keys would stop reaching onKey. Keep it on the viewer instead.
-    if (hadFocus && !this.shadowRoot.activeElement) this.focus({ preventScroll: true })
+    // The same when the button clicked is one the new view hides, such as the exit button on the map.
+    const at = this.shadowRoot.activeElement
+    if (hadFocus && !(at && at.getClientRects().length)) this.focus({ preventScroll: true })
     if (write) this.writeHash()
+  }
+
+  // What scrolls the page: a scrolling box around the map, or null for the window.
+  scroller() {
+    for (let el = this.parentElement || this.getRootNode().host; el; el = el.parentElement || (el.getRootNode() && el.getRootNode().host)) {
+      const oy = getComputedStyle(el).overflowY
+      if (/(auto|scroll|overlay)/.test(oy) && el.scrollHeight > el.clientHeight) return el
+    }
+    return null
+  }
+
+  // How far down the window or the box around the map the toolbar pins: --calmview-sticky-top, in px.
+  stickyTop() {
+    return parseFloat(getComputedStyle(this.pinnedBar()).top) || 0
+  }
+
+  // Scrolls back up to the toolbar, when the page is past it.
+  scrollToStart() {
+    const sc = this.scroller()
+    const sticky = parseFloat(getComputedStyle(this).getPropertyValue('--calmview-sticky-top')) || 0
+    const past = this.getBoundingClientRect().top - (sc ? sc.getBoundingClientRect().top : 0) - sticky
+    if (past < 0) (sc || window).scrollBy({ top: past, behavior: 'auto' })
   }
 
   // Scrolls whatever scrolls the page (the window, or a scrolling box around the map) so the step
@@ -2883,17 +3019,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   scrollStepToTop(row) {
     const step = Number(row.dataset.step)
     const phase = this.$.svg.querySelector(`.seq-phase[data-step="${step}"]`)
-    let sc = null
-    for (let el = this.parentElement || this.getRootNode().host; el; el = el.parentElement || (el.getRootNode() && el.getRootNode().host)) {
-      const oy = getComputedStyle(el).overflowY
-      if (/(auto|scroll|overlay)/.test(oy) && el.scrollHeight > el.clientHeight) {
-        sc = el
-        break
-      }
-    }
+    const sc = this.scroller()
     const top = sc ? sc.getBoundingClientRect().top : 0
     // Where the pinned heads end, and how tall the pinned phase name is when it shows.
-    const heads = (parseFloat(getComputedStyle(this.$.bar).top) || 0) + this.$.bar.offsetHeight + this.$.ctx.offsetHeight + this.$.heads.offsetHeight
+    const heads = this.stickyTop() + this.pinnedBar().offsetHeight + this.$.heads.offsetHeight
     const strip = this.pinnedPhaseHeight()
     // pinPhase pins a heading once its bottom is within 4 px of the strip's end; land it 2 px inside.
     const delta = phase
@@ -2919,17 +3048,18 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   }
 
   renderTitle(flow) {
-    // The flow picker keeps its place at the end of the tools in both views; in a flow the step
-    // arrows open before it and the exit button fills the slot kept for it after it.
     this.$.seqnav.hidden = !flow
-    this.$.exit.tabIndex = flow ? 0 : -1
+    const one = this.m.flows.length === 1 && !flow
+    this.$.start.hidden = !one
+    this.$.flows.hidden = one
+    // In a flow the list's first entry is the way back, so it says where it goes.
+    this.$.flows.options[0].textContent = flow ? 'Overview' : PICK_FLOW
     if (flow) {
       // With depth: the current step's number (2.3) out of the depth-1 steps.
       const total = flow.steps.filter((st) => st.depth === 1).length
       const last = flow.steps.length
       const cur = flow.steps[this.s.step]
-      this.$.seqnav.innerHTML = `<button type="button" data-go="__prev" ${this.s.step === 0 ? 'disabled' : ''} aria-label="Previous step">←</button><span aria-live="polite">${cur ? cur.num : this.s.step + 1} / ${total}</span><button type="button" data-go="__next" ${this.s.step >= last - 1 ? 'disabled' : ''} aria-label="Next step">→</button>`
-      // The flow's name, in full: the picker cuts long names short.
+      this.$.seqnav.innerHTML = stepButtons(`${cur ? cur.num : this.s.step + 1} / ${total}`, this.s.step === 0, this.s.step >= last - 1)
       this.$.title.innerHTML = `<span class="here">${esc(flow.name)}</span>`
       this.$.ctx.textContent = firstSentence(flow.desc, 220)
       return
@@ -3182,6 +3312,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
   fit() {
     if (!this._dims) return
+    this.placeSteps()
+    this.sizePicker()
+    this.reserveText()
     // A flow is read one row at a time, so it keeps its text readable and scrolls sideways instead;
     // a map is read at a glance and may shrink further.
     const floor = this.classList.contains('seq') ? 0.85 : MAP_MIN_SCALE
@@ -3220,8 +3353,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // Rounded down, not to the nearest pixel as offsetHeight is: each pinned piece then overlaps the one
     // above by a fraction of a pixel instead of leaving a seam the steps show through as they scroll.
     const pinH = (el) => `${Math.floor(el.getBoundingClientRect().height)}px`
-    this.style.setProperty('--_bar-h', pinH(this.$.bar))
-    this.style.setProperty('--_ctx-h', pinH(this.$.ctx))
+    this.style.setProperty('--_bar-h', pinH(this.pinnedBar()))
     this.style.setProperty('--_heads-h', pinH(this.$.heads))
     // The pinned phase name keeps the size its heading is drawn at in the diagram, which scales.
     this.style.setProperty('--_pp-fs', `${(15 * scale).toFixed(2)}px`)
@@ -3244,7 +3376,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       col.style.paddingBottom = ''
       return
     }
-    const pinned = (parseFloat(getComputedStyle(this.$.bar).top) || 0) + this.$.bar.offsetHeight + this.$.ctx.offsetHeight + this.$.heads.offsetHeight
+    const pinned = this.stickyTop() + this.pinnedBar().offsetHeight + this.$.heads.offsetHeight
     const strip = (this.view && (this.view.phases || []).length) ? this.pinnedPhaseHeight() : 0
     const last = rows[rows.length - 1].getBoundingClientRect().top
     const need = vh - pinned - strip - 8

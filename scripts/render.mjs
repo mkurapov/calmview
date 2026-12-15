@@ -186,7 +186,7 @@ if (out && proposal) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escHtml(title)}</title>
 <style>
-  :root { color-scheme: light dark; }
+  :root { color-scheme: light dark; scrollbar-gutter: stable; } /* a flow is taller than its map: the scrollbar it brings must not shift the page */
   body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: Canvas; color: CanvasText; }
   main { max-width: 1600px; margin: 0 auto; padding: 24px 20px 48px; }
   h1 { font-size: 20px; margin: 0 0 12px; }
@@ -277,7 +277,7 @@ ${viewer}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escHtml(title)}</title>
 <style>
-  :root { color-scheme: light dark; }
+  :root { color-scheme: light dark; scrollbar-gutter: stable; } /* a flow is taller than its map: the scrollbar it brings must not shift the page */
   body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: Canvas; color: CanvasText; }
   main { max-width: 1600px; margin: 0 auto; padding: 24px 20px 48px; }
   h1 { font-size: 20px; margin: 0 0 12px; }

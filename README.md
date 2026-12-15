@@ -56,7 +56,7 @@ Embed in any docs site (Docusaurus, MkDocs, Starlight, VitePress, plain HTML):
 <calmview-map src="system.architecture.json" deep-links></calmview-map>
 ```
 
-Add `pin-steps` to keep the toolbar, lifeline heads and current phase pinned while stepping through a flow, scrolling each step to the top, as rendered pages do; on a site with a sticky header, set `--calmview-sticky-top` to its height and `--calmview-bg` to the page colour. Style it with `--calmview-*` CSS variables (`--calmview-font`, `--calmview-accent`, …). With `deep-links`, the URL hash keeps the current level, node and flow step, so a page can link to one step of a flow.
+Add `pin-steps` to keep the toolbar, lifeline heads and current phase pinned while stepping through a flow, scrolling each step to the top, as rendered pages do (on a phone, only the toolbar's Back / Next row pins); on a site with a sticky header, set `--calmview-sticky-top` to its height and `--calmview-bg` to the page colour. Style it with `--calmview-*` CSS variables (`--calmview-font`, `--calmview-accent`, …). With `deep-links`, the URL hash keeps the current level, node and flow step, so a page can link to one step of a flow.
 
 ## Repo layout
 

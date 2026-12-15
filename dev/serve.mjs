@@ -282,7 +282,7 @@ const page = async (params) => {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>live: ${esc(model)}</title>
 <style>
-  :root { color-scheme: light dark; }
+  :root { color-scheme: light dark; scrollbar-gutter: stable; } /* a flow is taller than its map: the scrollbar it brings must not shift the page */
   body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: Canvas; color: CanvasText; }
   main { max-width: 1240px; margin: 0 auto; padding: 0 20px 48px; }
   /* Dev chrome only: one quiet line for the model, then the option tabs, pinned at the top. The
