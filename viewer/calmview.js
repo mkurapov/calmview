@@ -924,27 +924,246 @@ function routedPath(A, B, pts, dir, off = 0) {
   return { d, mx: mid.x, my: mid.y }
 }
 
-// A path from box A to box B through a trunk: the stretch P1 → P2 just outside an open container's
-// frame, shared by every edge between the container's parts and the boxes on that side. Edges meet at
-// P1, run together to P2, and fan out from there, so many parts calling many externals draw one
-// funnel instead of a crossing fan.
-function trunkPath(A, B, P1, P2, horiz) {
-  const end = (X, P) =>
-    horiz
-      ? { x: P.x >= X.x + X.w / 2 ? X.x + X.w : X.x, y: X.y + X.h / 2 + (P.off || 0) }
-      : { x: X.x + X.w / 2 + (P.off || 0), y: P.y >= X.y + X.h / 2 ? X.y + X.h : X.y }
-  const S = end(A, P1)
-  const E = end(B, P2)
-  const curve = (a, b) => {
-    if (horiz) {
-      const mx = (a.x + b.x) / 2
-      return ` C${r1(mx)},${r1(a.y)} ${r1(mx)},${r1(b.y)} ${r1(b.x)},${r1(b.y)}`
+// ---- keeping arrows out from behind boxes
+// Where the cubic from a to b, with handles c and d, is at k.
+const cubicAt = (a, c, d, b, k) => {
+  const q = 1 - k
+  return [0, 1].map((j) => q * q * q * a[j] + 3 * q * q * k * c[j] + 3 * q * k * k * d[j] + k * k * k * b[j])
+}
+// The handles of a curve that is level at both ends, `ease` being how far they reach; at an end on a box's
+// side (`side`) it runs straight into that side instead.
+function handles(a, b, ease) {
+  const k = a.side || b.side ? 0.6 : ease
+  const at = (p, q) => (p.side ? [p[0], p[1] + (q[1] - p[1]) * k] : [p[0] + (q[0] - p[0]) * k, p[1]])
+  return [at(a, b), at(b, a)]
+}
+// An end moved back from its box by the length an arrowhead takes, `s` being the way off the box along u.
+const backOff = (p, s) => (p.side ? Object.assign([p[0], p[1] + p.side * MK_TRIM], { side: p.side }) : [p[0] + s * MK_TRIM, p[1]])
+// Whether a path of M, L and C segments passes behind any of the boxes.
+function crosses(d, boxes) {
+  let at = null
+  for (const seg of d.match(/[MLC][^MLC]*/g)) {
+    const p = seg.slice(1).trim().split(/\s+/).map((x) => x.split(',').map(Number))
+    const to = p[p.length - 1]
+    if (at) {
+      const [c, e] = seg[0] === 'C' ? p : [at, to]
+      const all = [at, c, e, to]
+      const lo = [0, 1].map((j) => Math.min(...all.map((x) => x[j])))
+      const hi = [0, 1].map((j) => Math.max(...all.map((x) => x[j])))
+      const near = boxes.filter((b) => b.x < hi[0] && b.x + b.w > lo[0] && b.y < hi[1] && b.y + b.h > lo[1])
+      const n = near.length ? Math.ceil((hi[0] - lo[0] + hi[1] - lo[1]) / 4) : 0
+      for (let i = 0; i <= n; i++) {
+        const [x, y] = cubicAt(at, c, e, to, n ? i / n : 0)
+        if (near.some((b) => x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h)) return true
+      }
     }
-    const my = (a.y + b.y) / 2
-    return ` C${r1(a.x)},${r1(my)} ${r1(b.x)},${r1(my)} ${r1(b.x)},${r1(b.y)}`
+    at = to
   }
-  const d = `M${r1(S.x)},${r1(S.y)}${curve(S, P1)} L${r1(P2.x)},${r1(P2.y)}${curve(P2, E)}`
-  return { d, mx: (P2.x + E.x) / 2, my: (P2.y + E.y) / 2 }
+  return false
+}
+// The line that takes an arrow from a to b through the gaps between `boxes`: its ends and the points where it
+// turns. Null when there is no way that keeps moving forward. In (u, v), with u running from a to b: the arrow
+// is level at every turn, so the curves between them join smoothly. Turns sit at the corners of the boxes in the
+// way, at a few distances; the cheapest line wins, counting length, turns, steepness and lanes other arrows
+// took (`used`). `A` and `B`, when given, are the boxes at the ends, which the arrow may then leave or enter
+// by the side, for a box stacked too close behind another to reach head on. `within` keeps it between two edges.
+const LANES = [10, 18, 26, 6]
+const CLEAR = 4 // how near an arrow may pass to a box
+function thread(a, b, boxes, used, ease, A, B, within) {
+  const sides = (x) => (x ? [-1, 1].map((side) => Object.assign([(x.u0 + x.u1) / 2, side < 0 ? x.v0 : x.v1], { side })) : [])
+  const starts = [a, ...sides(A)]
+  const ends = [b, ...sides(B)]
+  const u0 = Math.min(...starts.map((p) => p[0]))
+  const u1 = Math.max(...ends.map((p) => p[0]))
+  if (u1 - u0 < 8) return null
+  const obs = boxes.filter((o) => o.u1 + CLEAR > u0 && o.u0 - CLEAR < u1)
+  const inside = (u, v) => (x) => u > x.u0 - CLEAR + 0.1 && u < x.u1 + CLEAR - 0.1 && v > x.v0 - CLEAR && v < x.v1 + CLEAR
+  const blocker = (p, q) => {
+    const [v0, v1] = p[1] < q[1] ? [p[1], q[1]] : [q[1], p[1]]
+    const near = obs.filter((o) => o.u0 - CLEAR < q[0] && o.u1 + CLEAR > p[0] && o.v0 - CLEAR < v1 + 0.01 && o.v1 + CLEAR > v0 - 0.01)
+    if (!near.length) return null
+    if (v1 - v0 < 0.1) return near[0]
+    const [c, d] = handles(p, q, ease)
+    const n = Math.max(8, Math.ceil((q[0] - p[0] + v1 - v0) / 8))
+    for (let i = 1; i < n; i++) {
+      const o = near.find(inside(...cubicAt(p, c, d, q, i / n)))
+      if (o) return o
+    }
+    return null
+  }
+  const first = b[0] - a[0] < 8 ? null : blocker(a, b)
+  if (!first && b[0] - a[0] >= 8) return [a, b]
+  const inWay = new Set(first ? [first] : [])
+  const busy = (v, p, q) => used.some((x) => Math.abs(x.v - v) < 5 && x.u0 < q && x.u1 > p)
+  // The last bit to a box's side: a quarter turn, with room for an arrowhead.
+  const turn = (side, p, du) => {
+    const dv = (p[1] - side[1]) * side.side
+    return !p.side && dv >= 12 && dv <= 60 && du <= 60
+  }
+  for (let tries = 0; tries < 6; tries++) {
+    const pts = []
+    const add = (u, v) => {
+      if (u > u0 + 4 && u < u1 - 4 && (!within || (v > within.v0 + CLEAR && v < within.v1 - CLEAR)) && !obs.some(inside(u, v))) pts.push([u, v])
+    }
+    for (const o of inWay) {
+      // Past a long box's corner too, where there's room for a gentler turn.
+      for (const u of [o.u0 - CLEAR, o.u1 + CLEAR, ...(o.u1 - o.u0 > 100 ? [o.u0 + 24, o.u1 - 24] : [])]) {
+        for (const v of [a[1], b[1], ...LANES.flatMap((l) => [o.v0 - l, o.v1 + l])]) add(u, v)
+      }
+    }
+    for (const [list, s] of [[starts, 1], [ends, -1]]) for (const p of list) if (p.side) for (const l of [14, 20, 28, 40]) add(p[0] + s * 14, p[1] + p.side * l)
+    pts.push(...starts, ...ends)
+    pts.sort((x, y) => x[0] - y[0] || x[1] - y[1])
+    const cost = pts.map((p) => (starts.includes(p) ? (p.side ? 60 : 0) : Infinity))
+    const from = []
+    const met = new Set()
+    let best = Infinity
+    let last = -1
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i]
+      if (cost[i] === Infinity || ends.includes(p)) continue
+      for (let j = i + 1; j < pts.length; j++) {
+        const q = pts[j]
+        const du = q[0] - p[0]
+        const dv = Math.abs(q[1] - p[1])
+        if (du < (dv > 1 ? 12 : 4) || starts.includes(q)) continue
+        if ((p.side && !turn(p, q, du)) || (q.side && !turn(q, p, du))) continue
+        const c = cost[i] + Math.hypot(du, dv) + 24 + (q.side ? 60 : 0) + Math.max(0, dv - 1.5 * du) + (dv < 1 && busy(p[1], p[0], q[0]) ? 80 : 0)
+        if (c >= cost[j] || c >= best) continue
+        const o = blocker(p, q)
+        if (o) {
+          met.add(o)
+          continue
+        }
+        ;[cost[j], from[j]] = [c, i]
+        if (ends.includes(q)) [best, last] = [c, j]
+      }
+    }
+    if (last >= 0) {
+      const line = []
+      for (let i = last; i !== undefined; i = from[i]) line.unshift(pts[i])
+      for (let i = 1; i < line.length; i++) if (Math.abs(line[i][1] - line[i - 1][1]) < 1) used.push({ v: line[i][1], u0: line[i - 1][0], u1: line[i][0] })
+      return line
+    }
+    const n = inWay.size
+    for (const o of met) if (inWay.size < 12) inWay.add(o)
+    if (inWay.size === n) return null
+  }
+  return null
+}
+// The (u, v) frame for arrows running along one axis: u across it (`horiz`) or down it, in direction s.
+function axes(horiz, s) {
+  const pt = (u, v) => (horiz ? { x: s * u, y: v } : { x: v, y: s * u })
+  const P = ([u, v]) => `${r1(pt(u, v).x)},${r1(pt(u, v).y)}`
+  const uv = (b) => {
+    const [a0, a1] = horiz ? [s * b.x, s * (b.x + b.w)] : [s * b.y, s * (b.y + b.h)]
+    const [v0, v1] = horiz ? [b.y, b.y + b.h] : [b.x, b.x + b.w]
+    return { u0: Math.min(a0, a1), u1: Math.max(a0, a1), v0, v1, v: (v0 + v1) / 2 }
+  }
+  return { pt, P, uv }
+}
+// An arrow from box A to box B that goes round `boxes`: along the given axis if that works, else the other.
+// `port` gives a box's edges as arrows on that axis meet them. Null when there is no way through.
+function wayRound(port, boxes, horiz, used) {
+  for (const [h, aside] of [[horiz, false], [!horiz, false], [horiz, true], [!horiz, true]]) {
+    const [A, B] = port(h)
+    const s = h ? (B.x + B.w / 2 > A.x + A.w / 2 ? 1 : -1) : B.y + B.h / 2 > A.y + A.h / 2 ? 1 : -1
+    const { pt, P, uv } = axes(h, s)
+    const [p, q] = [uv(A), uv(B)]
+    const [a, b] = [[p.u1, p.v], [q.u0, q.v]]
+    const lanes = (used[`${h}${s}`] = used[`${h}${s}`] || [])
+    const whole = (i) => uv({ ...port(false)[i], w: port(true)[i].w })
+    const line = thread(a, b, boxes.map(uv), lanes, 0.5, ...(aside ? [whole(0), whole(1)] : []))
+    if (!line) continue
+    let d = `M${P(line[0])}`
+    for (let i = 1; i < line.length; i++) d += ` C${handles(line[i - 1], line[i], 0.5).map(P).join(' ')} ${P(line[i])}`
+    // The label goes on the longest stretch.
+    const i = line.slice(1).reduce((m, x, j) => (x[0] - line[j][0] > line[m + 1][0] - line[m][0] ? j : m), 0)
+    const mid = pt((line[i][0] + line[i + 1][0]) / 2, (line[i][1] + line[i + 1][1]) / 2)
+    return { d, mx: mid.x, my: mid.y }
+  }
+  return null
+}
+
+// The arrows between the parts of an open container's frame and the boxes on one side of it. At rest each
+// outside box has one arrow, to or from its own exit on the frame's border; `paths` holds every link's own
+// path, which sweeps from its part into that exit and then follows the arrow out.
+// Worked out in (u, v): u runs outwards from the frame and v along its border, so all four sides are one case.
+const EXIT_GAP = 16 // between two exits on the border
+const FAN_PAD = 48 // extra room inside the frame, and
+const FAN_GAP = 40 // outside it, for the sweeps on either side of the border
+const EASE = 0.4
+// `obstacles` gives the boxes in a part's way to the border, `beyond` those in the way from there to an outside box.
+function fan({ f, side, links }, port, obstacles, beyond, used) {
+  const horiz = side === 'L' || side === 'R'
+  const s = side === 'R' || side === 'B' ? 1 : -1
+  const { pt, P, uv } = axes(horiz, s)
+  const lanes = (used[`${horiz}${s}`] = used[`${horiz}${s}`] || [])
+  const frame = uv(f)
+  const outer = new Map()
+  for (const x of links) {
+    if (!outer.has(x.outer)) outer.set(x.outer, { id: x.outer, b: uv(port(x.outer, horiz)), links: [], in: false, out: false })
+    const o = outer.get(x.outer)
+    o.links.push(x)
+    o[x.out ? 'out' : 'in'] = true
+  }
+  // Exits sit close together around the middle of the border, in the outside boxes' order, so nothing crosses
+  // outside the frame and neither side has far to climb.
+  const list = [...outer.values()].sort((a, b) => a.b.v - b.b.v)
+  const top = frame.v0 + (horiz ? NEST_TITLE : 24)
+  const bottom = frame.v1 - 24
+  const gap = Math.min(EXIT_GAP, Math.max(0, bottom - top) / Math.max(1, list.length - 1))
+  list.forEach((o, i) => (o.exit = [frame.u1, (top + bottom - gap * (list.length - 1)) / 2 + i * gap]))
+
+  const curve = (a, b) => ` C${handles(a, b, EASE).map(P).join(' ')} ${P(b)}`
+  const on = (line) => line.slice(1).map((p, i) => curve(line[i], p)).join('')
+  const along = (line) => `M${P(line[0])}${on(line)}`
+  const whole = (id) => uv({ ...port(id, false), w: port(id, true).w })
+  // From a part to an exit: one curve when nothing is in between, otherwise through the gaps between the parts
+  // ahead, leaving by the part's side if that's the only way. Never outside the frame.
+  const sweep = (id, head, to) => {
+    const b = uv(port(id, horiz))
+    const start = [b.u1, b.v]
+    const inWay = obstacles(id).map(uv)
+    const line = thread(start, to, inWay, lanes, EASE, undefined, undefined, frame) || thread(start, to, inWay, lanes, EASE, whole(id), undefined, frame) || [start, to]
+    return along([head ? backOff(line[0], 1) : line[0], ...line.slice(1)])
+  }
+  return list.map((o) => {
+    const tip = [o.b.u0, o.b.v]
+    const inWay = beyond(o.id).map(uv)
+    const line = thread(o.exit, tip, inWay, lanes, EASE) || thread(o.exit, tip, inWay, lanes, EASE, undefined, whole(o.id)) || [o.exit, tip]
+    const out = line.slice(0, -1)
+    const end = (head) => (head ? backOff(line[line.length - 1], -1) : line[line.length - 1])
+    const inner = new Map() // a part's way to the exit, which its links both ways share
+    const a = [o.exit[0] + (o.in ? MK_TRIM : 0), o.exit[1]]
+    const z = end(o.out)
+    const last = out.length > 1 ? out[out.length - 1] : a
+    const mid = pt((last[0] + z[0]) / 2, (last[1] + z[1]) / 2)
+    const paths = new Map()
+    for (const x of o.links) {
+      // Links that share a line end at the same points, head or no head, so they lie on each other.
+      const two = o.links.some((y) => y.inner === x.inner && y.out !== x.out)
+      if (!inner.has(x.inner)) inner.set(x.inner, sweep(x.inner, two || !x.out, o.exit))
+      const d = inner.get(x.inner) + on([...out, end(o.out)])
+      paths.set(x.l.key, x.out ? d : reversed(d))
+    }
+    return {
+      key: `${f.id}|${side}|${o.id}`, frame: f.id, outer: o.id, links: o.links.map((x) => x.l), paths,
+      parts: { out: o.links.filter((x) => x.out).map((x) => x.inner), in: o.links.filter((x) => !x.out).map((x) => x.inner) },
+      hit: along(line), d: along([a, ...out.slice(1), z]),
+      start: o.in, end: o.out, mx: mid.x, my: mid.y,
+    }
+  })
+}
+// Whether links, given the part each one touches, are worth fanning: four or more from two or more parts.
+const isFan = (inner) => inner.length >= 4 && new Set(inner).size >= 2
+// A path of M, L and C segments, drawn from its other end.
+function reversed(d) {
+  const segs = d.match(/[MLC][^MLC]*/g).map((x) => ({ c: x[0], p: x.slice(1).trim().split(/\s+/) }))
+  const at = (i) => segs[i].p[segs[i].p.length - 1]
+  let out = `M${at(segs.length - 1)}`
+  for (let i = segs.length - 1; i > 0; i--) out += segs[i].c === 'C' ? ` C${segs[i].p[1]} ${segs[i].p[0]} ${at(i - 1)}` : ` L${at(i - 1)}`
+  return out
 }
 
 // A titled frame around the boxes of `ids`. Grows the layout (shifting it when the frame would
@@ -1048,6 +1267,7 @@ const MK_SIZE = 9
 const MK_TRIM = 4
 const PLATE = 4 // padding round a step label's plate
 const HEAD_GAP = 10 // room below the pinned heads, so the boxes don't sit on the strip's edge
+const FADE = 220 // ms for an arrow on the map to light up or settle back
 const MK_REF = r1(9 - (MK_TRIM * 10) / MK_SIZE)
 // The × on the buttons that leave a flow and close the panel.
 const CROSS = `<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1,1 L9,9 M9,1 L1,9"/></svg>`
@@ -1293,7 +1513,7 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -8px -4px 0; border: 0; border-radius: 10px; padding: 0; background: none; color: var(--_muted); }
 :host(.narrow) .close { margin-right: 0; }
 .close:hover { background: var(--_grey); color: var(--_fg); }
-.tip { position: fixed; inset: auto; left: 0; top: 0; margin: 0; border: 0; overflow: visible; pointer-events: none; z-index: 2147483647; max-width: 280px; background: var(--_fg); color: var(--_surface); font-size: 12.5px; padding: 6px 8px; border-radius: 6px; opacity: 0; transition: opacity .12s; }
+.tip { white-space: pre-line; position: fixed; inset: auto; left: 0; top: 0; margin: 0; border: 0; overflow: visible; pointer-events: none; z-index: 2147483647; max-width: 280px; background: var(--_fg); color: var(--_surface); font-size: 12.5px; padding: 6px 8px; border-radius: 6px; opacity: 0; transition: opacity .12s; }
 .tip.on { opacity: 1; }
 .empty { color: var(--_muted); padding: 24px 0; }
 
@@ -1333,6 +1553,18 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .edge.done .line { opacity: .75; } /* a step already passed: grey, but firmer than the ones to come */
 .edge text { fill: var(--_muted); font-size: 11px; font-family: var(--_font); paint-order: stroke; stroke: var(--_surface); stroke-width: 4px; stroke-linejoin: round; }
 .edge.active text { fill: var(--_accent); }
+/* The map's arrows come in three layers: the resting lines, each link's own path (a wire: hidden until its
+   node or arrow is hovered or selected), and on top the areas that take the pointer, with the labels. */
+.rest { pointer-events: none; opacity: .42; transition: opacity ${FADE}ms ease-out; } /* on the layer, not each line, so lines that share a stretch don't add up to a darker one */
+.rest path { fill: none; stroke: var(--_edge); stroke-width: 1.25; }
+.rest .async, .wire.async { stroke-dasharray: 5 4; }
+.rest.d-added { opacity: .75; } .rest.d-changed { opacity: .6; } .rest.d-removed { opacity: .5; }
+.rest:is(.d-added, .d-changed) path { stroke: var(--_fg); } .rest.d-added path { stroke-width: 1.5; }
+.rest.d-removed path { stroke: var(--_muted); stroke-dasharray: 3 3; }
+.lit .rest { opacity: .16; } .lit .rest:is(.d-added, .d-changed, .d-removed) { opacity: .35; }
+.wire { pointer-events: none; fill: none; stroke: var(--_edge); stroke-width: 1.75; opacity: 0; transition: opacity ${FADE}ms ease-out, stroke ${FADE}ms ease-out; }
+.wire:is(.on, .selected) { stroke: var(--_select); opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .rest, .wire { transition: none; } }
 .mk path { fill: var(--_edge); stroke: var(--_edge); stroke-width: 4; stroke-linejoin: round; }
 .mk.mk-accent path { fill: var(--_select); stroke: var(--_select); }
 .seqnav[hidden] { display: none; }
@@ -1565,7 +1797,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       this._shownStep = null
       this.update()
     })
-    this.$.svg.addEventListener('pointerover', (e) => this.showTip(e))
+    this.$.svg.addEventListener('pointerover', (e) => {
+      const el = !this.s.flow && e.target.closest('.node, .edge')
+      this.light(el ? (el.dataset.edge ? { edge: el.dataset.edge } : { id: el.dataset.id }) : null)
+      this.showTip(e)
+    })
+    this.$.svg.addEventListener('pointerleave', () => this.light(null))
     this.$.svg.addEventListener('pointermove', (e) => this.moveTip(e))
     this.$.svg.addEventListener('pointerout', () => this.hideTip())
     this.$.panel.addEventListener('click', (e) => this.onPanelClick(e))
@@ -2050,7 +2287,15 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       } else sizes.set(id, nodeSize(N.get(id)))
     }
     const size = (id) => sizes.get(id)
-    const L = this.layLevel(this.levelDir(C, ids, laid, size, o), ids, laid, size, o)
+    // The arrows of an open container may need more room beside its frame (see makeRoom); count it when
+    // choosing the direction, or a map that only just fits would end up scrolling.
+    const fanned = new Set()
+    for (const id of subs.keys()) {
+      const out = [...drawn.values()].map((l) => [l.a, l.b].map((x) => this.m.path(x).includes(id) && x !== id)).map(([a, b], i) => (a !== b ? { l: [...drawn.values()][i], a } : null)).filter(Boolean)
+      if (!isFan(out.map((x) => (x.a ? x.l.a : x.l.b)))) continue
+      for (const x of out) fanned.add(side.get(this.m.path(x.a ? x.l.b : x.l.a)[0]) === 'left' ? 'left' : 'right')
+    }
+    const L = this.layLevel(this.levelDir(C, ids, laid, size, o, fanned.size * (FAN_PAD + FAN_GAP)), ids, laid, size, o)
     // Inside a container: frame its parts, so the grouping stays visible after drilling in.
     const frames = C && kids.length ? [frameAround(L, kids, C)] : undefined
     // The frame stands in for the container: its own edges run to and from the frame's border.
@@ -2076,7 +2321,49 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       }
     }
     for (const id of ids) if (subs.has(id)) place(id, L.box.get(id))
-    return { kind: 'level', ids: all, ghosts, framed: new Set(opened.map((f) => f.id)), links: [...drawn.values()], sizes, L, frames: frames || opened.length ? [...(frames || []), ...opened] : undefined }
+    const view = { kind: 'level', ids: all, ghosts, framed: new Set(opened.map((f) => f.id)), links: [...drawn.values()], sizes, L, frames: frames || opened.length ? [...(frames || []), ...opened] : undefined }
+    this.makeRoom(view)
+    return view
+  }
+
+  // Room for the arrows to sweep in and out of a frame's exits: FAN_PAD more inside the frame on that side,
+  // and FAN_GAP more between it and what lies beyond. Frames side by side on the same side share the shift.
+  makeRoom(view) {
+    const { L } = view
+    const done = new Set()
+    const groups = this.fans(view)
+    for (const g of groups) {
+      if (done.has(g)) continue
+      const horiz = g.side === 'L' || g.side === 'R'
+      const [ax, dim] = horiz ? ['x', 'w'] : ['y', 'h']
+      const after = g.side === 'R' || g.side === 'B'
+      const end = (f) => (after ? f[ax] + f[dim] : f[ax])
+      const peers = groups.filter((x) => !done.has(x) && x.side === g.side && (x === g || (!this.m.path(x.f.id).includes(g.f.id) && !this.m.path(g.f.id).includes(x.f.id) && x.f[ax] < g.f[ax] + g.f[dim] && g.f[ax] < x.f[ax] + x.f[dim])))
+      for (const x of peers) done.add(x)
+      const at = (after ? Math.max : Math.min)(...peers.map((x) => end(x.f)))
+      const own = new Set(peers.map((x) => x.f.id))
+      const around = new Set([...own].flatMap((id) => this.m.path(id).slice(0, -1)))
+      const by = FAN_PAD + FAN_GAP
+      const boxes = new Map([...(view.frames || []).map((f) => [f, f.id]), ...[...L.box].map(([id, b]) => [b, id])])
+      // A box moves with the outermost open frame it is in, so no frame is torn from its parts.
+      const open = new Map((view.frames || []).map((f) => [f.id, { ...f }]))
+      const moves = new Map()
+      for (const [b, id] of boxes) {
+        const path = this.m.path(id)
+        const unit = path.some((p) => own.has(p)) ? null : open.get(path.find((p) => open.has(p) && !around.has(p))) || b
+        const beyond = unit && (after ? unit[ax] + unit[dim] / 2 > at : unit[ax] + unit[dim] / 2 < at)
+        moves.set(b, after ? beyond : !beyond)
+      }
+      for (const [b, id] of boxes) {
+        if (around.has(id)) b[dim] += by
+        else if (own.has(id)) {
+          b[dim] += FAN_PAD
+          if (!after) b[ax] += FAN_GAP
+        } else if (moves.get(b)) b[ax] += by
+      }
+      if (L.routes) for (const pts of L.routes.values()) for (const p of pts) if (p[ax] > at) p[ax] += by
+      L[dim] += by
+    }
   }
 
   // ---- containers opened in place on the map (the + before a container's name)
@@ -2163,10 +2450,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // right fitting (selecting a node, opening a container that still fits) never does. A level that went
   // top to bottom turns back only once left to right fits with room to spare (MAP_MIN_SCALE + 0.1), so a
   // width or a container near the edge doesn't flip it back and forth.
-  levelDir(C, ids, links, size, o) {
+  levelDir(C, ids, links, size, o, extra = 0) {
     const key = C || ''
     const avail = this.mapWidth()
-    const fit = (dir) => Math.min(1, avail / Math.max(1, this.layLevel(dir, ids, links, size, o).w))
+    const fit = (dir) => Math.min(1, avail / Math.max(1, this.layLevel(dir, ids, links, size, o).w + (dir === 'LR' ? extra : 0)))
     const lr = fit('LR')
     const dir = this._lastDir.get(key) === 'TB' ? (lr >= MAP_MIN_SCALE + 0.1 ? 'LR' : 'TB') : lr < MAP_MIN_SCALE && fit('TB') > lr ? 'TB' : 'LR'
     this._lastDir.set(key, dir)
@@ -2701,63 +2988,28 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       placed.push(b)
       return true
     }
-    const pairs = new Set(view.links.map((l) => l.key))
-    const isExt = (id) => {
-      const n = N.get(id)
-      return !!n && (n.type === 'actor' || this.isExternal(n))
+    const before = this.looks()
+    const strands = (view.strands = this.strands(view))
+    const async = (l) => l.edges.every((e) => this.m.brokers.has(e.dst) || this.m.brokers.has(e.src))
+    const rest = new Map() // the resting lines, by how a proposal marks them
+    const wires = []
+    const hits = []
+    for (const t of strands) {
+      const es = t.links.flatMap((l) => l.edges)
+      const d = this.dEdges(es) || ''
+      if (!rest.has(d)) rest.set(d, [])
+      rest.get(d).push(`<path${t.links.every(async) ? ' class="async"' : ''} d="${t.d}"${t.start ? ' marker-start="url(#mk)"' : ''}${t.end ? ' marker-end="url(#mk)"' : ''}/>`)
+      for (const l of t.links) {
+        const on = selEdge === t.key || (sel && (l.a === sel || l.b === sel))
+        wires.push(`<path class="wire${async(l) ? ' async' : ''}${on ? ' selected' : ''}" data-link="${esc(l.key)}" d="${t.paths.get(l.key)}" marker-end="url(#mk-accent)"/>`)
+      }
+      let label = s.protocols ? protocolLabel(es) : ''
+      if (label && !fits(t.mx, t.my - 4, label.length * 6.2)) label = ''
+      hits.push(`<g class="edge${selEdge === t.key ? ' selected' : ''}" data-edge="${esc(t.key)}" tabindex="-1" aria-label="${esc(this.strandName(t, ' to ', ' and '))}">
+        <path class="hit" d="${t.hit}"/>${label ? `<text x="${r1(t.mx)}" y="${r1(t.my - 4)}" text-anchor="middle">${esc(label)}</text>` : ''}</g>`)
     }
-    const trunks = this.trunks(view)
-    // Arrows stop at the layer behind a box that holds parts, not at the box, or it would cover their heads.
-    const reach = (id) => {
-      const b = box.get(id)
-      const stacked = b && view.kind === 'level' && !this.m.brokers.has(id) && !(view.framed && view.framed.has(id)) && N.get(id).children.some((c) => this.shown(c))
-      return stacked ? { ...b, w: b.w + STACK, h: b.h + STACK } : b
-    }
-    for (const l of view.links) {
-      const A = reach(l.a)
-      const B = reach(l.b)
-      if (!A || !B) continue
-      const both = pairs.has(`${l.b}>${l.a}`)
-      // Two-way pair: split the arrows. Side by side (the pair is drawn left/right), the left-to-right
-      // arrow goes on top and the right-to-left one underneath. Otherwise, with an external at one
-      // end, the arrow into it goes on the left and its reply on the right.
-      const extA = isExt(l.a)
-      const extB = isExt(l.b)
-      const route = view.L.routes && view.L.routes.get(l.key)
-      const sideBySide = (B.x >= A.x + A.w - 1 || B.x + B.w <= A.x + 1) && (!(route && route.length) || view.L.dir === 'LR')
-      const off = !both
-        ? 0
-        : sideBySide
-          ? A.x + A.w / 2 < B.x + B.w / 2
-            ? -5
-            : 5
-          : extA !== extB
-            ? extB
-              ? -5
-              : 5
-            : l.a < l.b
-              ? -5
-              : 5
-      const t = trunks.get(l.key)
-      const g = t
-        ? trunkPath(A, B, { ...(t.out ? t.P1 : t.P2), off }, { ...(t.out ? t.P2 : t.P1), off }, t.horiz)
-        : route && route.length ? routedPath(A, B, route, view.L.dir, off) : edgePath(A, B, off)
-      const async = l.edges.every((e) => this.m.brokers.has(e.dst) || this.m.brokers.has(e.src))
-      let cls = 'edge' + (async ? ' async' : '')
-      const ed = this.dEdges(l.edges)
-      if (ed) cls += ` d-${ed}`
-      let marker = 'mk'
-      if (selEdge === l.key || (sel && (l.a === sel || l.b === sel))) {
-        cls += ' selected'
-        marker = 'mk-accent'
-      } // Arrows not touching the selection keep their resting look; the selected ones stand out on their own.
-      let label = s.protocols ? protocolLabel(l.edges) : ''
-      if (label && !fits(g.mx, g.my - 4, label.length * 6.2)) label = ''
-      const names = `${N.get(l.a).name} to ${N.get(l.b).name}`
-      out.push(`<g class="${cls}" data-edge="${esc(l.key)}" tabindex="-1" aria-label="${esc(names)}">
-        <path class="hit" d="${g.d}"/><path class="line" d="${trimEnd(g.d, MK_TRIM)}" marker-end="url(#${marker})"/>
-        ${label ? `<text x="${r1(g.mx)}" y="${r1(g.my - 4)}" text-anchor="middle">${esc(label)}</text>` : ''}</g>`)
-    }
+    for (const [d, lines] of rest) out.push(`<g class="rest${d ? ` d-${d}` : ''}">${lines.join('')}</g>`)
+    out.push(...wires, ...hits)
 
     out.push(...frameTitles)
 
@@ -2795,15 +3047,59 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.svg.setAttribute('aria-label', `${this.m.name} architecture diagram`)
     this._dims = { w: W + pad * 2, h: H + pad * 2 }
     this.$.svg.innerHTML = out.join('')
+    this.light()
+    this.fade(before)
   }
 
-  // Trunks: edges between the parts of an open container and boxes outside it, on one side of its frame,
-  // meet at one point on the frame's border and run out together before fanning to their far ends.
-  // Only where it saves a fan: four or more edges from two or more parts. Keyed by link, with the
-  // trunk's two points (P1 on the border, P2 outside it) and whether the edge runs outwards.
-  trunks(view) {
+  // The names at the two ends of an arrow on the map: "A → B", or "A ⇄ B" when it runs both ways.
+  strandName(t, to = ' → ', both = ' ⇄ ') {
+    const name = (id) => this.m.N.get(id).name
+    if (t.outer) return t.start && t.end ? `${name(t.frame)}${both}${name(t.outer)}` : t.end ? `${name(t.frame)}${to}${name(t.outer)}` : `${name(t.outer)}${to}${name(t.frame)}`
+    return `${name(t.links[0].a)}${t.start ? both : to}${name(t.links[0].b)}`
+  }
+
+  // Lights the arrows of the node or arrow under the pointer, and lets the rest step back. Kept across a
+  // redraw, which replaces the element under the pointer without the pointer moving.
+  light(over = this._over) {
+    this._over = over || null
+    const svg = this.$.svg
+    const wires = [...svg.querySelectorAll('.wire')]
+    const on = new Set()
+    if (over && this.view && this.view.strands) {
+      for (const t of this.view.strands) for (const l of t.links) if (over.edge ? t.key === over.edge : l.a === over.id || l.b === over.id) on.add(l.key)
+    }
+    let lit = false
+    for (const w of wires) {
+      w.classList.toggle('on', on.has(w.dataset.link))
+      if (on.has(w.dataset.link) || w.classList.contains('selected')) lit = true
+    }
+    svg.classList.toggle('lit', lit)
+  }
+
+  // A selection redraws the map, so CSS alone has nothing to fade from: looks() notes how each arrow looks
+  // before the redraw and fade() animates from there. Read mid-fade it gives the in-between look, so quick
+  // clicks stay smooth.
+  looks() {
     const out = new Map()
-    if (!view.frames || view.kind !== 'level') return out
+    for (const el of this.$.svg.querySelectorAll('.wire, .rest')) {
+      const c = getComputedStyle(el)
+      out.set(el.dataset.link || el.getAttribute('class'), { el, opacity: c.opacity, stroke: c.stroke })
+    }
+    return out
+  }
+  fade(before) {
+    if (!before.size || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    for (const [k, to] of this.looks()) {
+      const from = before.get(k)
+      if (!from || (from.opacity === to.opacity && from.stroke === to.stroke)) continue
+      to.el.animate([{ opacity: from.opacity, stroke: from.stroke }, { opacity: to.opacity, stroke: to.stroke }], { duration: FADE, easing: 'ease-out' })
+    }
+  }
+
+  // Links between the parts of an open container and boxes outside it, grouped by the side of its frame they
+  // cross. Only where it saves a tangle (isFan); each group is drawn by fan().
+  fans(view) {
+    if (!view.frames || view.kind !== 'level') return []
     const { box } = view.L
     const frames = [...view.frames].sort((x, y) => y.w * y.h - x.w * x.h)
     const groups = new Map()
@@ -2822,21 +3118,61 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         if (!side) break
         const key = `${f.id}|${side}`
         if (!groups.has(key)) groups.set(key, { f, side, links: [] })
-        groups.get(key).links.push({ l, out: inA, inner: inA ? l.a : l.b, o: { x: ox, y: oy } })
+        groups.get(key).links.push({ l, out: inA, inner: inA ? l.a : l.b, outer: inA ? l.b : l.a })
         break
       }
     }
-    const STEM = 18
-    for (const { f, side, links } of groups.values()) {
-      if (links.length < 4 || new Set(links.map((x) => x.inner)).size < 2) continue
-      const horiz = side === 'L' || side === 'R'
-      const mean = (k) => links.reduce((a, x) => a + x.o[k], 0) / links.length
-      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
-      const P1 = horiz
-        ? { x: side === 'R' ? f.x + f.w : f.x, y: clamp(mean('y'), f.y + NEST_TITLE + 8, f.y + f.h - 8) }
-        : { x: clamp(mean('x'), f.x + 16, f.x + f.w - 16), y: side === 'B' ? f.y + f.h : f.y }
-      const P2 = horiz ? { x: P1.x + (side === 'R' ? STEM : -STEM), y: P1.y } : { x: P1.x, y: P1.y + (side === 'B' ? STEM : -STEM) }
-      for (const x of links) out.set(x.l.key, { P1, P2, out: x.out, horiz })
+    return [...groups.values()].filter((g) => isFan(g.links.map((x) => x.inner)))
+  }
+
+  // The map's arrows as drawn at rest, each standing for one or more links: a link on its own, a pair of
+  // links both ways between two boxes (one line, a head at each end), or a frame's arrow to or from an outside
+  // box, for all its parts. Hover, click and the details panel work on these; `paths` has each link's own path.
+  strands(view) {
+    const { N } = this.m
+    const { box } = view.L
+    const framed = (id) => !!(view.framed && view.framed.has(id))
+    // Where arrows meet a box: at the middle of its front layer, but stopping at the layer behind when it
+    // holds parts, or that layer would cover their heads.
+    const port = (id, horiz) => {
+      const b = box.get(id)
+      const stacked = view.kind === 'level' && !this.m.brokers.has(id) && !framed(id) && N.get(id).children.some((c) => this.shown(c))
+      return !stacked ? b : horiz ? { ...b, w: b.w + STACK } : { ...b, h: b.h + STACK }
+    }
+    // The boxes and frames an arrow between these has no business behind: all but the ones they are in or hold.
+    const solid = new Map([...box.keys()].map((id) => [id, { ...port(id, false), w: port(id, true).w }]))
+    const others = (...ends) => {
+      const own = new Set(ends.flatMap((e) => this.m.path(e)))
+      const clear = new Set([...solid.keys()].filter((id) => !own.has(id) && !this.m.path(id).some((p) => ends.includes(p))))
+      // A frame in the way covers its parts.
+      return [...clear].filter((id) => !this.m.path(id).some((p) => p !== id && clear.has(p))).map((id) => solid.get(id))
+    }
+    const used = {} // lanes taken so far, so arrows going round the same box run side by side
+    const out = []
+    const taken = new Set()
+    for (const g of this.fans(view)) {
+      for (const x of g.links) taken.add(x.l)
+      const { f } = g
+      const held = (b) => b.x < f.x + f.w && b.x + b.w > f.x && b.y < f.y + f.h && b.y + b.h > f.y
+      out.push(...fan(g, port, (id) => others(id).filter(held), (id) => others(id, g.f.id), used))
+    }
+    const byKey = new Map(view.links.map((l) => [l.key, l]))
+    for (const l of view.links) {
+      if (taken.has(l) || !box.get(l.a) || !box.get(l.b)) continue
+      taken.add(l)
+      const back = byKey.get(`${l.b}>${l.a}`)
+      const two = !!back && !taken.has(back)
+      if (two) taken.add(back)
+      const route = view.L.routes && view.L.routes.get(l.key)
+      const [a, b] = [box.get(l.a), box.get(l.b)]
+      const horiz = route && route.length ? view.L.dir === 'LR' : b.x >= a.x + a.w - 1 || b.x + b.w <= a.x + 1
+      const [A, B] = [port(l.a, horiz), port(l.b, horiz)]
+      const direct = route && route.length ? routedPath(A, B, route, view.L.dir) : edgePath(A, B)
+      const inWay = others(l.a, l.b)
+      const g = (crosses(direct.d, inWay) && wayRound((h) => [port(l.a, h), port(l.b, h)], inWay, horiz, used)) || direct
+      const d = trimEnd(g.d, MK_TRIM)
+      const rev = two && (/C/.test(g.d) ? trimEnd(reversed(g.d), MK_TRIM) : g.d)
+      out.push({ key: l.key, links: two ? [l, back] : [l], paths: new Map(two ? [[l.key, d], [back.key, rev]] : [[l.key, d]]), hit: g.d, d: two ? reversed(trimEnd(reversed(d), MK_TRIM)) : d, start: two, end: true, mx: g.mx, my: g.my })
     }
     return out
   }
@@ -2964,8 +3300,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (this.s.details && flow && this.fullFlow().steps.some(hasDetails)) html = this.stepPanel(flow)
     } else if (this.s.node && this.m.N.has(this.s.node)) html = this.nodePanel(this.m.N.get(this.s.node))
     else {
-      const l = this.s.edge && view.links.find((x) => x.key === this.s.edge)
-      if (l) html = this.edgePanel(l)
+      const t = this.s.edge && view.strands && view.strands.find((x) => x.key === this.s.edge)
+      if (t) html = this.edgePanel(t)
       else if (this._diff && this.s.details) html = this.proposalPanel()
     }
     p.hidden = this.$.resize.hidden = !html
@@ -3176,20 +3512,25 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     }).filter((l) => l.href)
   }
 
-  edgePanel(l) {
+  // An arrow's connections. One that stands for several links (both ways, or a frame's parts) lists them
+  // under a heading each.
+  edgePanel(t) {
     const { N } = this.m
-    const proto = protocolLabel(l.edges)
-    const parts = [`<div class="phead"><h3>${esc(N.get(l.a).name)} → ${esc(N.get(l.b).name)}${proto ? `<span class="chip">${esc(proto)}</span>` : ''}</h3><button type="button" class="close" data-act="close" aria-label="Close">${CROSS}</button></div>`]
-    parts.push(`<ul>`)
-    for (const e of l.edges.slice(0, 20)) {
-      const inner = e.src !== l.a || e.dst !== l.b ? `<span class="muted">${esc(N.get(e.src).name)} → ${esc(N.get(e.dst).name)}</span><br>` : ''
-      const st = this.diff && this.diff.rels.get(e.relId)
-      const chip = st && st !== 'same' ? `<span class="dchip ${st}">${st}</span>` : ''
-      const was = st === 'changed' && this.diff.before.rels.get(e.relId).description !== e.desc ? `<br><span class="was">${esc(this.diff.before.rels.get(e.relId).description)}</span>` : ''
-      parts.push(`<li>${chip}${inner}${esc(e.desc || 'No description')}${was}</li>`)
+    const proto = protocolLabel(t.links.flatMap((l) => l.edges))
+    const parts = [`<div class="phead"><h3>${esc(this.strandName(t))}${proto ? `<span class="chip">${esc(proto)}</span>` : ''}</h3><button type="button" class="close" data-act="close" aria-label="Close">${CROSS}</button></div>`]
+    for (const l of t.links) {
+      if (t.links.length > 1 || t.outer) parts.push(`<h4>${esc(N.get(l.a).name)} → ${esc(N.get(l.b).name)}</h4>`)
+      parts.push(`<ul>`)
+      for (const e of l.edges.slice(0, 20)) {
+        const inner = e.src !== l.a || e.dst !== l.b ? `<span class="muted">${esc(N.get(e.src).name)} → ${esc(N.get(e.dst).name)}</span><br>` : ''
+        const st = this.diff && this.diff.rels.get(e.relId)
+        const chip = st && st !== 'same' ? `<span class="dchip ${st}">${st}</span>` : ''
+        const was = st === 'changed' && this.diff.before.rels.get(e.relId).description !== e.desc ? `<br><span class="was">${esc(this.diff.before.rels.get(e.relId).description)}</span>` : ''
+        parts.push(`<li>${chip}${inner}${esc(e.desc || 'No description')}${was}</li>`)
+      }
+      if (l.edges.length > 20) parts.push(`<li class="muted">${l.edges.length - 20} more</li>`)
+      parts.push(`</ul>`)
     }
-    if (l.edges.length > 20) parts.push(`<li class="muted">${l.edges.length - 20} more</li>`)
-    parts.push(`</ul>`)
     return parts.join('')
   }
 
@@ -3304,8 +3645,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     let text = ''
     if (el.dataset.id) text = firstSentence(this.m.N.get(el.dataset.id).desc)
     else {
-      const l = this.view.links.find((x) => x.key === el.dataset.edge)
-      if (l) text = l.edges.length > 1 ? `${l.edges.length} connections. ${firstSentence(l.edges[0].desc)}` : firstSentence(l.edges[0].desc)
+      const t = this.view.strands && this.view.strands.find((x) => x.key === el.dataset.edge)
+      if (t && t.outer) text = this.partsTip(t)
+      else if (t) {
+        const es = t.links.flatMap((l) => l.edges)
+        text = es.length > 1 ? `${es.length} connections. ${firstSentence(es[0].desc)}` : firstSentence(es[0].desc)
+      }
     }
     if (!text) return
     const tip = this.$.tip
@@ -3316,7 +3661,14 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       try { tip.showPopover() } catch {}
     }
     tip.classList.add('on')
+    this._tipFor = null
     this.moveTip(e)
+  }
+  // Which parts a frame's arrow stands for, one line each way.
+  partsTip(t) {
+    const name = (id) => this.m.N.get(id).name
+    const list = (ids) => (ids.length < 2 ? ids.map(name).join('') : `${ids.slice(0, -1).map(name).join(', ')} and ${name(ids[ids.length - 1])}`)
+    return [t.parts.out.length && `${list(t.parts.out)} → ${name(t.outer)}`, t.parts.in.length && `${name(t.outer)} → ${list(t.parts.in)}`].filter(Boolean).join('\n')
   }
   hideTip() {
     const tip = this.$.tip
@@ -3326,9 +3678,17 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     }
   }
   // Place the tip below-right of the pointer, flipping to the other side when it would leave the viewport.
+  // On the map, a box's tip and a frame arrow's stay put instead, clear of the arrows they light (dockTip).
   moveTip(e) {
     const tip = this.$.tip
     if (!tip.classList.contains('on')) return
+    const el = !this.s.flow && this.view && this.view.strands && e.target.closest('.node, .edge')
+    const t = el && el.dataset.edge && this.view.strands.find((x) => x.key === el.dataset.edge)
+    if (el && (!t || t.outer)) {
+      if (this._tipFor !== el) this.dockTip(el, t)
+      this._tipFor = el
+      return
+    }
     const gap = 8
     const vw = document.documentElement.clientWidth || window.innerWidth
     const vh = document.documentElement.clientHeight || window.innerHeight
@@ -3342,6 +3702,57 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     y = Math.max(gap, Math.min(y, vh - gap - h))
     tip.style.left = `${Math.round(x)}px`
     tip.style.top = `${Math.round(y)}px`
+  }
+
+  // Puts the tip beside its box, or above or below the frame, wherever it covers the least of what it
+  // explains: first the arrows it lights, then the boxes they join, then any other box.
+  dockTip(el, t) {
+    const { svg, tip } = this.$
+    const id = el.dataset.id
+    const links = t ? t.links : this.view.strands.flatMap((x) => x.links).filter((l) => l.a === id || l.b === id)
+    const keys = new Set(links.map((l) => l.key))
+    const joined = new Set(links.flatMap((l) => [l.a, l.b]))
+    const pts = [...svg.querySelectorAll('.wire')].filter((w) => keys.has(w.dataset.link)).flatMap((w) => {
+      const m = w.getScreenCTM()
+      const len = w.getTotalLength()
+      const n = Math.max(1, Math.ceil(len / 8))
+      return Array.from({ length: n + 1 }, (_, i) => {
+        const q = w.getPointAtLength((len * i) / n)
+        return [q.x * m.a + m.e, q.y * m.d + m.f]
+      })
+    })
+    const boxes = [...svg.querySelectorAll('.node')].map((n) => ({ r: n.getBoundingClientRect(), k: n === el ? 8 : joined.has(n.dataset.id) ? 3 : 1 }))
+    const w = tip.offsetWidth
+    const h = tip.offsetHeight
+    const gap = 8
+    const own = el.getBoundingClientRect()
+    const spots = []
+    const outside = (r) => spots.push([r.left, r.bottom + gap], [r.right - w, r.bottom + gap], [r.left, r.top - gap - h], [r.right - w, r.top - gap - h])
+    if (!t) {
+      outside(own)
+      spots.push([own.left - gap - w, own.top], [own.right + gap, own.top])
+    }
+    const around = t ? [t.frame] : this.m.path(id).slice(0, -1)
+    for (const g of svg.querySelectorAll('.frame')) {
+      const rect = g.querySelector('rect')
+      if (rect && around.includes(g.dataset.id)) outside(rect.getBoundingClientRect())
+    }
+    const vw = document.documentElement.clientWidth || window.innerWidth
+    const vh = document.documentElement.clientHeight || window.innerHeight
+    let best = null
+    for (const [x0, y0] of spots) {
+      const x = Math.max(gap, Math.min(x0, vw - gap - w))
+      const y = Math.max(gap, Math.min(y0, vh - gap - h))
+      let cost = Math.hypot(x + w / 2 - (own.left + own.right) / 2, y + h / 2 - (own.top + own.bottom) / 2) / 100
+      for (const [px, py] of pts) if (px > x - 4 && px < x + w + 4 && py > y - 4 && py < y + h + 4) cost += 60
+      for (const { r, k } of boxes) {
+        const over = Math.max(0, Math.min(x + w, r.right) - Math.max(x, r.left)) * Math.max(0, Math.min(y + h, r.bottom) - Math.max(y, r.top))
+        cost += (over / 100) * k
+      }
+      if (!best || cost < best.cost) best = { x, y, cost }
+    }
+    tip.style.left = `${Math.round(best.x)}px`
+    tip.style.top = `${Math.round(best.y)}px`
   }
 }
 
