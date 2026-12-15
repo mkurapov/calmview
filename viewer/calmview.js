@@ -1519,13 +1519,16 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 
 /* SVG */
 .node { cursor: pointer; }
-/* A box, on the map or heading a lifeline, is a flat fill; an accent outline is kept for what is selected or changed. */
-.node { --_fill: var(--_tint); --_under: var(--_tint-under); }
+/* A box, on the map or heading a lifeline, is a flat fill; a strong accent outline is kept for what is selected or changed. */
+.node { --_fill: var(--_tint); --_under: var(--_tint-under); --_line: transparent; }
 .node:is(.external, .actor) { --_fill: var(--_grey); --_under: var(--_grey-under); }
 /* In a flow the accent means "now": every head is grey but the current step's two. */
 :host(.seq) .node { --_fill: var(--_grey); --_under: var(--_grey-under); }
 :host(.seq) .node.active { --_fill: var(--_tint); --_under: var(--_tint-under); }
-.node .shape { fill: var(--_fill); stroke: transparent; stroke-width: 1.25; }
+/* A closed parent, which opens on click, has a soft outline in its own hue: grey on a grey box, blue on a blue one. */
+:host(:not(.seq)) .node.container, .node.squashed { --_line: color-mix(in srgb, var(--_accent) 50%, var(--_surface)); --_hover: var(--_select); }
+:host(:not(.seq)) .node.container:is(.external, .actor), :host(.seq) .node.squashed:not(.active) { --_line: color-mix(in srgb, var(--_fg) 38%, var(--_surface)); }
+.node .shape { fill: var(--_fill); stroke: var(--_line); stroke-width: 1.25; }
 .node .stack { fill: var(--_under); stroke: transparent; stroke-width: 1.25; }
 .node text { fill: var(--_fg); font-size: ${FONT}px; font-family: var(--_font); }
 .node .glyph { fill: none; stroke: var(--_muted); stroke-width: 1.25; }
