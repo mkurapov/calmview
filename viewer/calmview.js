@@ -1266,6 +1266,8 @@ const r1 = (n) => Math.round(n * 10) / 10
 const MK_SIZE = 9
 const MK_TRIM = 4
 const PLATE = 4 // padding round a step label's plate
+const INFO = 14 // width of the mark on a step that has details
+const INFO_GAP = 8 // between a step's label and that mark
 const PICK_FLOW = 'Step through a flow'
 const stepButtons = (at, first, last) =>
   `<button type="button" data-go="__prev" ${first ? 'disabled' : ''} aria-label="Back one step" title="Previous step (←)">← Back</button><span aria-live="polite">${at}</span><button type="button" data-go="__next" ${last ? 'disabled' : ''} aria-label="Next step" title="Next step (→)">Next →</button>`
@@ -1651,6 +1653,16 @@ button:disabled { opacity: .4; cursor: default; }
 .seq-fold:focus-visible circle { stroke: var(--_accent); }
 .seq-fold:hover .chev, .seq-fold:focus-visible .chev { stroke: var(--_accent); }
 .seq-fold:focus { outline: none; }
+.seq-info { cursor: pointer; }
+.seq-info .hit { fill: transparent; stroke: none; }
+.seq-info .box { fill: var(--_grey-under); stroke: transparent; stroke-width: 1; }
+.seq-info path { fill: none; stroke: var(--_muted); stroke-width: 1.25; stroke-linecap: round; }
+.seq-msg.active .seq-info .box { fill: var(--_tint-under); }
+.seq-msg.active .seq-info path { stroke: var(--_accent); }
+.seq-info:hover .box { stroke: var(--_hover); }
+.seq-info:is(:focus-visible, .open) .box { stroke: var(--_accent); }
+.seq-info:is(:hover, :focus-visible) path { stroke: var(--_accent); }
+.seq-info:focus { outline: none; }
 .seq-msg.active .plate { fill: var(--_tint); }
 .seq-msg .seq-label { fill: var(--_muted); font-size: ${FONT}px; font-family: var(--_font); stroke: none; }
 .seq-msg.todo .line { opacity: .3; }
@@ -1704,7 +1716,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   constructor() {
     super()
     this.attachShadow({ mode: 'open' })
-    this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, changes: true, details: true, allSteps: false, unfold: new Map() }
+    this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, changes: true, details: true, stepDetails: false, allSteps: false, unfold: new Map() }
     this.m = null
     // The direction each level had last, across models, so a new choice turns it only when needed.
     this._lastDir = new Map()
@@ -1790,7 +1802,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.toggles.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-t]')
       if (!b) return
-      const t = b.dataset.t
+      const t = this.toggleKey(b)
       const fi = t === 'allSteps' ? this.curFi() : null
       this.s[t] = !this.s[t]
       if (t === 'changes') this.showChanges()
@@ -2621,6 +2633,19 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const f = this.curFlow()
     return f && f.steps[this.s.step] ? f.steps[this.s.step].fi : 0
   }
+  // Details is one button for two panels: a proposal's summary, shown from the start, and a flow
+  // step's details, hidden until asked for so that opening a flow doesn't shift the diagram.
+  toggleKey(b) {
+    return b.dataset.t === 'details' && this.s.flow ? 'stepDetails' : b.dataset.t
+  }
+  // A step's details mark: shows that step's details, or hides them when they are the ones showing.
+  toggleStepDetails(i) {
+    const s = this.s
+    s.stepDetails = !(s.stepDetails && s.step === i)
+    s.step = i
+    this.update()
+    this.shadowRoot.querySelector(`[data-details="${i}"]`)?.focus({ preventScroll: true })
+  }
   toggleFold(fi) {
     const full = this.fullFlow()
     if (!full || !full.steps[fi]) return
@@ -2896,13 +2921,22 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         const what = `${r.fold.open ? 'Hide' : 'Show'} the ${r.fold.n > 1 ? `${r.fold.n} steps` : 'step'} under step ${r.step.num}`
         fold = `<g class="seq-fold${r.fold.open ? ' open' : ''}" data-unfold="${r.step.fi}" tabindex="0" role="button" aria-expanded="${r.fold.open}" aria-label="${esc(what)}"><title>${esc(what)}</title><rect class="hit" x="${r1(cx - 12)}" y="${r1(cy - 12)}" width="24" height="24"/><circle cx="${r1(cx)}" cy="${r1(cy)}" r="8"/><path class="chev" d="${chev}"/></g>`
       }
+      // A mark after the label's last word on a step that has details; clicking it shows them. Drawn
+      // around 0,0 and put in place below, once the text is measured.
+      let info = ''
+      if (hasDetails(r.step)) {
+        const open = s.stepDetails && r.i === s.step
+        const what = `${open ? 'Hide' : 'Show'} the details of step ${r.step.num}`
+        const x = r.lx + (r.lines[r.lines.length - 1].length * 6.6) / 2 + INFO / 2 + INFO_GAP
+        info = `<g class="seq-info${open ? ' open' : ''}" data-details="${r.i}" transform="translate(${r1(x)},${r1(ty + (r.lines.length - 1) * LINE - 4)})" tabindex="0" role="button" aria-pressed="${open}" aria-label="${esc(what)}"><title>${esc(what)}</title><rect class="hit" x="-9" y="-10" width="22" height="20"/><rect class="box" x="${-INFO / 2}" y="-7" width="${INFO}" height="14" rx="3.5"/><path d="M-3.5,-3 h7 M-3.5,0 h7 M-3.5,3 h4"/></g>`
+      }
       // The plate's size is estimated here and fitted to the drawn text below.
       const tw = Math.max(...r.lines.map((l) => l.length)) * 6.6
       out.push(`<g class="${cls}" data-step="${r.i}" tabindex="-1" aria-label="${esc(r.lines.join(' '))}">
         <title>${esc(r.full)}</title><rect class="hit-row" x="${-pad / 2}" y="${r1(r.y)}" width="${r1(view.W + pad)}" height="${r1(r.h)}"/>
         <rect class="plate" x="${r1(r.lx - tw / 2 - PLATE)}" y="${r1(ty - 11 - PLATE / 2)}" width="${r1(tw + PLATE * 2)}" height="${r1(r.lines.length * LINE + PLATE)}" rx="4"/>
         <path class="line" d="${trimEnd(d, MK_TRIM)}" marker-end="url(#${marker})"/>${fold}
-        <text class="seq-label" text-anchor="middle">${label}</text>${r.proto ? (r.from === r.to ? `<text class="seq-proto" x="${r1(r.ax + (fold ? 60 : 38))}" y="${r1(ay - 6)}">${esc(r.proto)}</text>` : `<text class="seq-proto" x="${r1((r.ax + r.bx) / 2)}" y="${r1(ay + 14)}" text-anchor="middle">${esc(r.proto)}</text>`) : ''}</g>`)
+        <text class="seq-label" text-anchor="middle">${label}</text>${info}${r.proto ? (r.from === r.to ? `<text class="seq-proto" x="${r1(r.ax + (fold ? 60 : 38))}" y="${r1(ay - 6)}">${esc(r.proto)}</text>` : `<text class="seq-proto" x="${r1((r.ax + r.bx) / 2)}" y="${r1(ay + 14)}" text-anchor="middle">${esc(r.proto)}</text>`) : ''}</g>`)
     }
     const cut = lifeTop + view.gap // where the heads strip ends and the diagram below it begins
     // Little room above the heads, so they sit close under the flow's description: bands start at the
@@ -2924,6 +2958,13 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       r.setAttribute('y', r1(b.y - PLATE / 2))
       r.setAttribute('width', r1(b.width + PLATE * 2))
       r.setAttribute('height', r1(b.height + PLATE))
+      const info = t.parentNode.querySelector('.seq-info')
+      if (!info) continue
+      const last = t.lastElementChild
+      const x = Number(last.getAttribute('x')) + last.getComputedTextLength() / 2 + INFO / 2 + INFO_GAP
+      info.setAttribute('transform', `translate(${r1(x)},${r1(Number(last.getAttribute('y')) - 4)})`)
+      // The plate reaches under the mark too, so no lifeline runs through it.
+      r.setAttribute('width', r1(Math.max(b.x + b.width, x + INFO / 2) + PLATE - (b.x - PLATE)))
     }
   }
 
@@ -2937,7 +2978,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const hadFocus = !!this.shadowRoot.activeElement
     const wasPinned = this.classList.contains('long')
     const s = this.s
-    for (const b of this.$.toggles.querySelectorAll('button[data-t]')) b.setAttribute('aria-pressed', String(!!s[b.dataset.t]))
+    for (const b of this.$.toggles.querySelectorAll('button[data-t]')) b.setAttribute('aria-pressed', String(!!s[this.toggleKey(b)]))
     this.$.flows.value = s.flow || ''
     const full = this.fullFlow()
     const flow = this.shownFlow(full)
@@ -3440,7 +3481,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     p.classList.toggle('steps', seq)
     let html = ''
     if (seq) {
-      if (this.s.details && flow && this.fullFlow().steps.some(hasDetails)) html = this.stepPanel(flow)
+      if (this.s.stepDetails && flow && this.fullFlow().steps.some(hasDetails)) html = this.stepPanel(flow)
     } else if (this.s.node && this.m.N.has(this.s.node)) html = this.nodePanel(this.m.N.get(this.s.node))
     else {
       const t = this.s.edge && view.strands && view.strands.find((x) => x.key === this.s.edge)
@@ -3694,6 +3735,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       }
       const foldEl = e.target.closest('[data-unfold]')
       if (foldEl) return this.toggleFold(parseInt(foldEl.dataset.unfold, 10))
+      const detEl = e.target.closest('[data-details]')
+      if (detEl) return this.toggleStepDetails(parseInt(detEl.dataset.details, 10))
       const rowEl = e.target.closest('[data-step]')
       if (rowEl) {
         s.step = parseInt(rowEl.dataset.step, 10)
@@ -3745,7 +3788,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     e.preventDefault()
     const s = this.s
     if (t.dataset.act === 'close') s.node = s.edge = null
-    else if (t.dataset.act === 'hide-details') s.details = false
+    else if (t.dataset.act === 'hide-details') s[s.flow ? 'stepDetails' : 'details'] = false
     else if (t.dataset.act === 'flow') {
       s.flow = t.dataset.id
       s.step = 0
