@@ -1576,6 +1576,7 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .node.selected .shape { stroke: var(--_select); stroke-width: 2; }
 .node:is(.selected, .active) text { fill: var(--_fg); }
 .node.dim { opacity: .3; }
+.node.outside { opacity: .4; } /* outside the selected open group */
 /* Groups are outlines and boxes are fills, so the two never read as each other. */
 .frame rect { fill: none; stroke: var(--_border); stroke-width: 1; }
 .frame text { fill: var(--_muted); font-size: 12px; font-family: var(--_font); }
@@ -1583,6 +1584,7 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .frame { cursor: pointer; }
 .frame:hover rect { stroke: var(--_hover); }
 .frame.selected rect { stroke: var(--_select); stroke-width: 2; }
+.frame.selected text { fill: var(--_fg); font-weight: 600; }
 .edge { cursor: pointer; }
 .edge .line { fill: none; stroke: var(--_edge); stroke-width: 1.25; opacity: .15; } /* resting arrows stay faint; they come forward on hover, selection and in a flow */
 .edge .hit { fill: none; stroke: transparent; stroke-width: 12; }
@@ -3090,6 +3092,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       }
     }
 
+    // An open container has no arrows of its own, so selecting one brings out what is in it instead: its
+    // parts stay as they are, the arrows between them light up and everything outside it steps back.
+    const opened = !!sel && (view.frames || []).some((f) => f.id === sel)
+    const inside = (id) => opened && id !== sel && this.m.path(id).includes(sel)
+
     out.push(MARKERS)
 
     // Frames: the container drilled into, and every container opened in place
@@ -3109,7 +3116,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // A container opened in place has an icon before its name that closes it again.
     const frameTitles = (view.frames || []).map((f) => {
       const name = f.title || N.get(f.id).name
-      const title = `<g class="frame" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><text x="${f.x + (f.open ? 31 : NEST_PAD)}" y="${f.y + 24}">${esc(name)}</text></g>`
+      const title = `<g class="frame${sel === f.id ? ' selected' : ''}" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><text x="${f.x + (f.open ? 31 : NEST_PAD)}" y="${f.y + 24}">${esc(name)}</text></g>`
       return f.open ? title + foldToggle(f.id, name, f.x + 19, f.y + 19.25) : title
     })
 
@@ -3133,7 +3140,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (!rest.has(d)) rest.set(d, [])
       rest.get(d).push(`<path${t.links.every(async) ? ' class="async"' : ''} d="${t.d}"${t.start ? ' marker-start="url(#mk)"' : ''}${t.end ? ' marker-end="url(#mk)"' : ''}/>`)
       for (const l of t.links) {
-        const on = selEdge === t.key || (sel && (l.a === sel || l.b === sel))
+        const on = selEdge === t.key || (sel && (l.a === sel || l.b === sel)) || (inside(l.a) && inside(l.b))
         wires.push(`<path class="wire${async(l) ? ' async' : ''}${on ? ' selected' : ''}" data-link="${esc(l.key)}" d="${t.paths.get(l.key)}" marker-end="url(#mk-accent)"/>`)
       }
       let label = s.protocols ? protocolLabel(es) : ''
@@ -3160,6 +3167,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (this.isExternal(n)) cls += ' external'
       else if (n.type === 'actor') cls += ' actor'
       if (sel === id) cls += ' selected'
+      else if (opened) cls += inside(id) ? '' : ' outside'
       else if (sel && !neighbours.has(id)) cls += ' dim'
       const nd = this.dNode(id)
       if (nd) cls += ` d-${nd}`
