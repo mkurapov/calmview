@@ -1344,7 +1344,7 @@ function nodeSize(n, chars = CHARS, minW = 112) {
   return { w: Math.max(db ? 88 : minW, Math.ceil(longest) + PAD_X * 2 + (n.type === 'actor' ? GLYPH : 0)), h, lines }
 }
 
-// A container opened in place: a frame with its title (after its − toggle) on top of its parts' layout.
+// A container opened in place: a frame with its title (after its collapse icon) on top of its parts' layout.
 // The smallest a map is drawn: narrower than that, it scrolls sideways instead.
 const MAP_MIN_SCALE = 0.6
 const NEST_PAD = 18
@@ -1575,12 +1575,12 @@ button:disabled { opacity: .4; cursor: default; }
 .band:hover rect { stroke: var(--_border); }
 .fold { cursor: pointer; }
 .fold rect { stroke: none; }
-.fold text { fill: var(--_muted); font-size: 12px; font-family: var(--_font); }
-.fold:hover text, .fold:focus-visible text { fill: var(--_accent); }
+.fold path { fill: none; stroke: var(--_muted); stroke-width: 1; }
+.fold:hover path, .fold:focus-visible path { stroke: var(--_accent); }
 .fold:focus { outline: none; }
 .squash { cursor: pointer; }
-.squash text { fill: var(--_muted); font-size: 12px; font-family: var(--_font); }
-.squash:hover text, .squash:focus-visible text { fill: var(--_accent); }
+.squash path { fill: none; stroke: var(--_muted); stroke-width: 1; }
+.squash:hover path, .squash:focus-visible path { stroke: var(--_accent); }
 .squash:focus { outline: none; }
 .node.squashed { cursor: pointer; }
 .node.squashed:hover .shape { stroke: var(--_hover); }
@@ -2711,7 +2711,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const cls = `frame band${this.isExternal(n) ? ' external' : ''}`
       out.push(`<g class="${cls}" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><rect x="${r1(f.x)}" y="${r1(f.y)}" width="${r1(f.w)}" height="${r1(f.h)}" rx="14"/><text x="${r1(f.x + 26)}" y="${r1(f.y + 16)}">${esc(f.title)}</text></g>`)
       // The toggle that squashes the band into one lifeline.
-      out.push(`<g class="squash" data-squash="${esc(f.id)}" tabindex="0" role="button" aria-label="${esc(`Squash ${n.name} into one lifeline`)}"><title>Squash ${esc(n.name)} into one lifeline</title><rect x="${r1(f.x + 4)}" y="${r1(f.y + 2)}" width="20" height="20" fill="transparent"/><text x="${r1(f.x + 14)}" y="${r1(f.y + 16)}" text-anchor="middle">⊟</text></g>`)
+      out.push(`<g class="squash" data-squash="${esc(f.id)}" tabindex="0" role="button" aria-label="${esc(`Squash ${n.name} into one lifeline`)}"><title>Squash ${esc(n.name)} into one lifeline</title>${collapseIcon(f.x + 14, f.y + 11.75)}</g>`)
     }
     // The heads go in their own strip above the diagram, so they can stay pinned while the steps
     // scroll under them. The bands are drawn there only, cut off at the strip's bottom edge.
@@ -2973,11 +2973,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       }
     }
     // Frame titles go above the edges, so an arrow crossing into a frame doesn't cover its name.
-    // A container opened in place has a − before its name that closes it again.
+    // A container opened in place has an icon before its name that closes it again.
     const frameTitles = (view.frames || []).map((f) => {
       const name = f.title || N.get(f.id).name
       const title = `<g class="frame" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><text x="${f.x + (f.open ? 31 : NEST_PAD)}" y="${f.y + 24}">${esc(name)}</text></g>`
-      return f.open ? title + foldToggle(f.id, name, f.x + 9, f.y + 10) : title
+      return f.open ? title + foldToggle(f.id, name, f.x + 19, f.y + 19.25) : title
     })
 
     // Edges
@@ -3591,7 +3591,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     } else s.open.add(id)
     s.edge = null
     this.update()
-    // Focus stays on the container: the ⊟ of its open frame, or its box again once closed.
+    // Focus stays on the container: the collapse icon of its open frame, or its box again once closed.
     const q = globalThis.CSS.escape(id)
     this.shadowRoot.querySelector(`[data-fold="${q}"], .node[data-id="${q}"]`)?.focus({ preventScroll: true })
   }
@@ -3761,11 +3761,19 @@ function protocolLabel(es) {
   return [...set].join(', ')
 }
 
-// The ⊟ before the title of a container opened in place on the map, which closes it: the same glyph
+// The collapse icon (a box with a bar) centred on a point, over a larger transparent hit area. Drawn rather
+// than typed as ⊟, whose height on the line depends on the font it falls back to, so it lines up with the title.
+const ICON = 9
+function collapseIcon(x, y) {
+  const h = ICON / 2
+  return `<rect x="${r1(x - 10)}" y="${r1(y - 10)}" width="20" height="20" fill="transparent"/><path d="M${r1(x - h)},${r1(y - h)} h${ICON} v${ICON} h${-ICON} z m0,${h} h${ICON}"/>`
+}
+
+// The icon before the title of a container opened in place on the map, which closes it: the same one
 // as the sequence view's band toggle.
 function foldToggle(id, name, x, y) {
   const what = `Close ${name}`
-  return `<g class="fold" data-fold="${esc(id)}" tabindex="0" role="button" aria-label="${esc(what)}" aria-expanded="true"><title>${esc(what)}</title><rect x="${r1(x)}" y="${r1(y)}" width="20" height="20" fill="transparent"/><text x="${r1(x + 10)}" y="${r1(y + 14)}" text-anchor="middle">⊟</text></g>`
+  return `<g class="fold" data-fold="${esc(id)}" tabindex="0" role="button" aria-label="${esc(what)}" aria-expanded="true"><title>${esc(what)}</title>${collapseIcon(x, y)}</g>`
 }
 
 function shape(n, b, container, broker) {
