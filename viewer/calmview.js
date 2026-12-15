@@ -348,7 +348,8 @@ function applyView(doc, view) {
     const dst = t.connects.destination && t.connects.destination.node
     const a = rep.get(src)
     const b = rep.get(dst)
-    if (!a || !b || a === b) continue
+    // Both ends inside one stand-in is an internal hop; a node calling itself (src === dst) stays.
+    if (!a || !b || (a === b && src !== dst)) continue
     if (a === src && b === dst) {
       relationships.push(relabel(id, { ...r }))
       alias.set(id, id)
@@ -397,7 +398,12 @@ function applyView(doc, view) {
       const rel = alias.get(tr['relationship-unique-id'])
       if (!rel) continue
       const last = ts[ts.length - 1]
-      if (last && last['relationship-unique-id'] === rel && last.direction === tr.direction) continue
+      if (last && last['relationship-unique-id'] === rel && last.direction === tr.direction) {
+        // A merged repeat keeps the first step's text, and adds the messages the repeat sends.
+        const more = messagesOf(tr)
+        if (more.length) last.metadata = { ...metaOf(last), messages: [...messagesOf(last), ...more] }
+        continue
+      }
       ts.push({ ...tr, 'relationship-unique-id': rel, 'sequence-number': ts.length + 1 })
     }
     if (!ts.length) continue
@@ -1043,6 +1049,12 @@ const MK_TRIM = 4
 const PLATE = 4 // padding round a step label's plate
 const HEAD_GAP = 10 // room below the pinned heads, so the boxes don't sit on the strip's edge
 const MK_REF = r1(9 - (MK_TRIM * 10) / MK_SIZE)
+// The × on the buttons that leave a flow and close the panel.
+const CROSS = `<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1,1 L9,9 M9,1 L1,9"/></svg>`
+
+// A triangle whose outline is stroked in its own colour with round joins, which rounds its tip and
+// corners. The stroke's half-width brings the tip to x = 9, where MK_REF expects it.
+const MARKERS = `<defs>${['mk', 'mk-accent'].map((id) => `<marker id="${id}" class="mk ${id}" viewBox="0 0 10 10" refX="${MK_REF}" refY="5" markerUnits="userSpaceOnUse" markerWidth="${MK_SIZE}" markerHeight="${MK_SIZE}" orient="auto-start-reverse"><path d="M3,3 L7,5 L3,7 z"/></marker>`).join('')}</defs>`
 function trimEnd(d, k) {
   const nums = d.match(/-?\d*\.?\d+(?:e-?\d+)?/g)
   if (!nums || nums.length < 4) return d
@@ -1063,9 +1075,13 @@ function trimEnd(d, k) {
 // ---------------------------------------------------------------------------------------------
 // Node sizing and shapes
 
-const FONT = 12.5
-const LINE = 15
+const FONT = 13
+const LINE = 17
+const PAD_X = 16 // a box's side padding
+const GLYPH = 20 // room for an actor's glyph before its name
+const STACK = 5 // offset of the layer behind a box that holds parts
 const CHARS = 22
+const HEAD_CHARS = 16 // a flow's lifeline heads wrap sooner, to keep the columns close
 // Database cylinders: the top cap's depth, and a narrower wrap so long names go onto two lines.
 const CAP = 6
 const DB_CHARS = 10
@@ -1088,24 +1104,33 @@ function wrap(text, max = CHARS, hard = max, rows = 2) {
   return lines.map((l) => (l.length > hard ? l.slice(0, hard - 1) + '…' : l))
 }
 
-function nodeSize(n) {
+// Labels are measured in the font they are drawn in (set by the component before it lays out).
+// Without a DOM, or before a web font has loaded, the width is close enough for the padding to absorb.
+let labelFont = 'sans-serif'
+let measurer
+function textWidth(str) {
+  if (measurer === undefined) measurer = globalThis.document ? document.createElement('canvas').getContext('2d') : null
+  if (!measurer) return str.length * 7.1
+  measurer.font = `${FONT}px ${labelFont}`
+  return measurer.measureText(str).width
+}
+
+function nodeSize(n, chars = CHARS, minW = 112) {
   const db = n.type === 'database'
-  const lines = db ? wrap(n.name, DB_CHARS, DB_WORD) : wrap(n.name)
-  const longest = Math.max(...lines.map((l) => l.length))
-  const extra = n.type === 'actor' ? 18 : 0
+  const lines = db ? wrap(n.name, DB_CHARS, DB_WORD) : wrap(n.name, chars)
+  const longest = Math.max(...lines.map(textWidth))
   // A cylinder's top cap takes 2 × CAP of its height, so give it that much more room.
-  const h = (lines.length > 1 ? 50 : 36) + (db ? 2 * CAP : 0)
-  const [minW, maxW] = db ? [88, 120] : [112, 184]
-  return { w: Math.min(maxW, Math.max(minW, Math.round(longest * 7.1) + 28 + extra)), h, lines }
+  const h = (lines.length > 1 ? 60 : 46) + (db ? 2 * CAP : 0)
+  return { w: Math.max(db ? 88 : minW, Math.ceil(longest) + PAD_X * 2 + (n.type === 'actor' ? GLYPH : 0)), h, lines }
 }
 
 // A container opened in place: a frame with its title (after its − toggle) on top of its parts' layout.
 // The smallest a map is drawn: narrower than that, it scrolls sideways instead.
 const MAP_MIN_SCALE = 0.6
-const NEST_PAD = 14
-const NEST_TITLE = 26
+const NEST_PAD = 18
+const NEST_TITLE = 38
 function blockSize(n, sub) {
-  return { w: Math.max(sub.w + NEST_PAD * 2, 160, Math.round(n.name.length * 7.2) + 46), h: sub.h + NEST_PAD + NEST_TITLE, frame: true }
+  return { w: Math.max(sub.w + NEST_PAD * 2, 160, Math.round(n.name.length * 7.2) + 56), h: sub.h + NEST_PAD + NEST_TITLE, frame: true }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1122,8 +1147,17 @@ const CSS = `
   --_edge: var(--calmview-edge, #8c959f);
   --_accent: var(--calmview-accent, #236cc1);
   --_radius: var(--calmview-radius, 8px);
-  --_tint: color-mix(in srgb, var(--_accent) 10%, var(--_surface));
+  /* The one pale accent: the system's own boxes on the map, the current step's row and heads in a
+     flow, and a pressed toggle. -under is the layer behind a box that holds parts. */
+  --_tint: color-mix(in srgb, var(--_accent) 14%, var(--_surface));
+  --_tint-under: color-mix(in srgb, var(--_accent) 28%, var(--_surface));
   --_pin-bg: var(--calmview-bg, var(--_surface));
+  /* The one grey fill: people and externals on the map, heads outside the current step in a flow,
+     tags, code and toolbar hover. -under is the layer behind a grey box, and a folded step's button. */
+  --_grey: color-mix(in srgb, var(--_fg) 9%, var(--_surface));
+  --_grey-under: color-mix(in srgb, var(--_fg) 18%, var(--_surface));
+  --_hover: color-mix(in srgb, var(--_accent) 35%, var(--_surface)); /* a hovered box's or group's outline; --_select is for selected */
+  --_select: color-mix(in srgb, var(--_accent) 75%, var(--_surface)); /* a selected box, group or relationship on the map, and the current step's arrow in a flow: clear, but softer than the full accent */
   display: block;
   font-family: var(--_font);
   color: var(--_fg);
@@ -1139,6 +1173,7 @@ const CSS = `
   --_border: var(--calmview-border, #3d444d);
   --_edge: var(--calmview-edge, #656c76);
   --_accent: var(--calmview-accent, #5f99e4);
+  --_hover: color-mix(in srgb, var(--_accent) 60%, var(--_surface));
 }
 * { box-sizing: border-box; }
 button, select { font: inherit; font-size: 13px; color: var(--_fg); background: var(--_surface); border: 1px solid var(--_border); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
@@ -1157,29 +1192,31 @@ button:hover, select:hover { border-color: var(--_edge); }
 button:focus-visible, select:focus-visible, a:focus-visible, .node:focus-visible { outline: 2px solid var(--_accent); outline-offset: 2px; }
 a { color: var(--_accent); }
 .bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 4px 0 8px; }
+/* The toolbar's controls are plain text at rest; hover fills them lightly and a pressed toggle is tinted. */
+.bar :is(button, select) { background-color: transparent; border-color: transparent; border-radius: 10px; }
+.bar :is(button, select):hover:not(:disabled) { border-color: transparent; background-color: var(--_grey); }
 /* The title (Overview, or the open flow's name) takes what the tools leave and wraps its own text, so a
    long flow name never pushes the tools onto a new line; the tools only drop below when it would get under 12rem. */
 .title { flex: 1 1 12rem; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 14px; min-width: 0; }
 .title .here { font-weight: 600; }
 /* The flow picker ends the tools at a fixed width, with a slot after it kept for the exit button,
-   so it sits in the same place whether a flow is open or not. In a flow the two join into one
-   control that names the flow and offers the way out; they stay two controls underneath. */
-.tools .pick { display: flex; }
+   so it sits in the same place whether a flow is open or not. */
+.tools .pick { display: flex; gap: 4px; }
 .tools .pick[hidden] { display: none; }
 .tools select.flows { width: 230px; max-width: none; }
-.tools .exit { width: 28px; padding: 0; visibility: hidden; color: var(--_muted); font-size: 16px; line-height: 1; }
-:host(.seq) .tools select.flows { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-:host(.seq) .tools .exit { visibility: visible; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.tools .exit { display: grid; place-items: center; width: 28px; padding: 0; visibility: hidden; color: var(--_muted); }
+.exit svg, .close svg { width: 10px; height: 10px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+:host(.seq) .tools .exit { visibility: visible; }
 :host(.seq) .tools .exit:hover { color: var(--_fg); }
 .tools { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tools select { max-width: 230px; }
-/* View toggles: each its own outlined button, apart from the others, so they read as independent
-   on/off switches (not tabs of one choice). A pressed one is tinted with an accent outline. */
+/* View toggles: each its own button, apart from the others, so they read as independent on/off
+   switches (not tabs of one choice). A pressed one is tinted, with accent text and no outline. */
 .toggles { display: flex; align-items: center; gap: 4px; }
 .toggles button { color: var(--_muted); padding: 2px 10px; }
 .toggles button:hover:not(:disabled) { color: var(--_fg); }
-.tdiv { width: 1px; height: 18px; background: var(--_border); margin: 0 2px; }
-.toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { color: var(--_accent); background: var(--_tint); border-color: color-mix(in srgb, var(--_accent) 45%, transparent); }
+.toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { color: var(--_accent); background: var(--_tint); border-color: transparent; }
+.toggles button[aria-pressed='true']:hover:not(:disabled) { background: var(--_tint-under); }
 .context { color: var(--_muted); font-size: 13px; margin: 0 0 8px; max-width: 72ch; }
 .body { display: flex; gap: 16px; align-items: flex-start; }
 .col { flex: 1 1 auto; min-width: 0; align-self: stretch; }
@@ -1192,14 +1229,14 @@ a { color: var(--_accent); }
    up to just under them. Opt-in: in someone else's article, pinning over their page is intrusive. */
 :host(.long) .bar { position: sticky; top: var(--calmview-sticky-top, 0px); z-index: 6; background: var(--_pin-bg); }
 :host(.long) .context { position: sticky; top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px)); z-index: 6; background: var(--_pin-bg); margin: 0; padding: 0 max(0px, calc(100% - 72ch)) 8px 0; max-width: none; }
-:host(.long) .heads { position: sticky; top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + var(--_ctx-h, 0px)); z-index: 5; background: var(--_pin-bg); box-shadow: 0 1px 0 var(--_border); }
+:host(.long) .heads { position: sticky; top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + var(--_ctx-h, 0px)); z-index: 5; background: var(--_pin-bg); box-shadow: 0 1px 0 var(--_border); } /* the line closes off the bands, which are cut at the strip's bottom edge */
 /* The phase a long flow has scrolled into stays pinned under the heads, like a section header,
    until the next phase's heading comes up to take its place. It hangs from a strip of no height,
    so showing it moves nothing. */
 .pwrap { display: none; }
 :host(.long) .pwrap { display: block; position: sticky; top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + var(--_ctx-h, 0px) + var(--_heads-h, 0px)); height: 0; z-index: 4; }
 .pphase { display: none; }
-:host(.long) .pphase.on { display: block; position: absolute; left: 0; right: 0; top: 0; padding: 4px 12px 6px; background: var(--_pin-bg); box-shadow: 0 1px 0 var(--_border); color: var(--_fg); font-size: var(--_pp-fs, 15px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+:host(.long) .pphase.on { display: block; position: absolute; left: 0; right: 0; top: 0; padding: 4px 12px 6px; background: var(--_pin-bg); color: var(--_fg); font-size: var(--_pp-fs, 15px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 :host(.long) .pphase.current { color: var(--_accent); }
 svg { display: block; margin: 0 auto; overflow: visible; }
 /* The side panel (a node, a connection, a proposal's summary, a flow step's details): docked along the
@@ -1214,6 +1251,7 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .panel { contain: inline-size; --_pwd: 320px; --_pin-top: calc(var(--calmview-sticky-top, 0px) + 8px); flex: 0 0 var(--_pw, var(--_pwd)); max-width: min(var(--_pw, var(--_pwd)), 60%, var(--_pfit, 100%)); min-width: 260px; align-self: stretch; border-left: 1px solid var(--_border); background: var(--_surface); font-size: 13px; }
 .panel.steps { --_pwd: 400px; }
 :host(.long) .panel { --_pin-top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + var(--_ctx-h, 0px) + 8px); }
+:host(.long) .panel.steps { --_pin-top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + var(--_ctx-h, 0px)); }
 .pin { position: sticky; top: var(--_pin-top); max-height: calc(100vh - var(--_pin-top) - 8px); overflow: auto; overscroll-behavior: contain; padding: 12px 16px; }
 .resize { flex: none; align-self: stretch; width: 9px; margin-left: 7px; cursor: col-resize; position: relative; touch-action: none; }
 .resize::after { content: ''; position: absolute; top: 0; bottom: 0; right: -1px; width: 3px; background: transparent; transition: background .12s; }
@@ -1232,66 +1270,75 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .panel p { margin: 0 0 8px; }
 .panel ul, .panel ol { margin: 0; padding-left: 18px; }
 .panel li { margin: 2px 0; }
-.panel p code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: color-mix(in srgb, var(--_fg) 6%, transparent); border-radius: 4px; padding: 0 3px; }
+.panel p code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--_grey); border-radius: 4px; padding: 0 3px; }
 .msg { border-top: 1px solid var(--_border); margin-top: 12px; }
 .msg h4 { margin-top: 10px; }
 .msg-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .msg-meta .chip { margin: 0; }
 .msg-meta a { color: var(--_accent); font-size: 12.5px; }
-.code { margin: 6px 0 0; padding: 8px 10px; background: color-mix(in srgb, var(--_fg) 4%, transparent); border-radius: 6px; overflow-x: auto; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--_fg); }
+.code { margin: 6px 0 0; padding: 8px 10px; background: var(--_grey); border-radius: 6px; overflow-x: auto; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--_fg); }
 .code .jk { color: var(--_accent); }
 .code .js { color: color-mix(in srgb, var(--_fg) 70%, #16a34a); }
 .code .jl { color: color-mix(in srgb, var(--_fg) 60%, #c2410c); }
-.chip { display: inline-block; font-size: 11.5px; border: 1px solid var(--_border); border-radius: 999px; padding: 0 8px; color: var(--_muted); margin: 0 4px 6px 0; }
+.chip { display: inline-block; font-size: 11.5px; background: var(--_grey); border-radius: 999px; padding: 1px 8px; color: var(--_muted); margin: 0 4px 6px 0; }
 .muted { color: var(--_muted); }
 .phead { position: sticky; top: -12px; z-index: 1; display: flex; align-items: flex-start; gap: 8px; margin: -12px -16px 4px; padding: 12px 16px 4px; background: var(--_surface); }
 :host(.narrow) .phead { position: static; margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }
+/* A docked step's details start at the panel's very top, level with the lifeline heads beside them. */
+:host(:not(.narrow)) .steps .pin { padding-top: 0; }
+:host(:not(.narrow)) .steps .phead { top: 0; margin-top: 0; padding: 4px 16px 8px; align-items: center; }
+:host(:not(.narrow)) .steps .phead h3 { margin: 0; }
 .phead h3 { flex: 1 1 auto; min-width: 0; }
 .phead h3 .chip { display: block; width: fit-content; margin: 4px 0 0; font-weight: 400; }
-.close { flex: none; border: 0; padding: 0 4px; font-size: 16px; line-height: 1; color: var(--_muted); }
+.close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -8px -4px 0; border: 0; border-radius: 10px; padding: 0; background: none; color: var(--_muted); }
+:host(.narrow) .close { margin-right: 0; }
+.close:hover { background: var(--_grey); color: var(--_fg); }
 .tip { position: fixed; inset: auto; left: 0; top: 0; margin: 0; border: 0; overflow: visible; pointer-events: none; z-index: 2147483647; max-width: 280px; background: var(--_fg); color: var(--_surface); font-size: 12.5px; padding: 6px 8px; border-radius: 6px; opacity: 0; transition: opacity .12s; }
 .tip.on { opacity: 1; }
 .empty { color: var(--_muted); padding: 24px 0; }
 
 /* SVG */
 .node { cursor: pointer; }
-.node .shape { fill: var(--_surface); stroke: var(--_border); stroke-width: 1.25; }
-.node .stack { fill: var(--_surface); stroke: var(--_border); stroke-width: 1.25; }
+/* A box, on the map or heading a lifeline, is a flat fill; an accent outline is kept for what is selected or changed. */
+.node { --_fill: var(--_tint); --_under: var(--_tint-under); }
+.node:is(.external, .actor) { --_fill: var(--_grey); --_under: var(--_grey-under); }
+/* In a flow the accent means "now": every head is grey but the current step's two. */
+:host(.seq) .node { --_fill: var(--_grey); --_under: var(--_grey-under); }
+:host(.seq) .node.active { --_fill: var(--_tint); --_under: var(--_tint-under); }
+.node .shape { fill: var(--_fill); stroke: transparent; stroke-width: 1.25; }
+.node .stack { fill: var(--_under); stroke: transparent; stroke-width: 1.25; }
 .node text { fill: var(--_fg); font-size: ${FONT}px; font-family: var(--_font); }
 .node .glyph { fill: none; stroke: var(--_muted); stroke-width: 1.25; }
-.node.external .shape { stroke-dasharray: 4 3; }
+.node .cap { fill: none; stroke: var(--_under); stroke-width: 1.25; } /* a cylinder's rim: a step deeper than its own fill */
+.node.external text { fill: var(--_muted); }
 .node.ghost { opacity: .6; }
-.node.ghost .shape { stroke-dasharray: 3 3; }
-.node.container .shape { stroke: var(--_edge); }
-.node:hover .shape { stroke: var(--_accent); }
-.node.selected .shape, .node.active .shape { stroke: var(--_accent); stroke-width: 2; fill: var(--_tint); }
+.node .shape, .frame rect { transition: stroke .12s; }
+.node:hover .shape { stroke: var(--_hover); }
+.node.selected .shape { stroke: var(--_select); stroke-width: 2; }
+.node:is(.selected, .active) text { fill: var(--_fg); }
 .node.dim { opacity: .3; }
-:host(.seq) .node:not(.active) :is(.shape, .stack) { fill: transparent; }
+/* Groups are outlines and boxes are fills, so the two never read as each other. */
 .frame rect { fill: none; stroke: var(--_border); stroke-width: 1; }
-.frame text { fill: var(--_muted); font-size: 12px; font-weight: 600; font-family: var(--_font); paint-order: stroke; stroke: var(--_surface); stroke-width: 4px; stroke-linejoin: round; }
+.frame text { fill: var(--_muted); font-size: 12px; font-family: var(--_font); }
 :host(:not(.seq)) .frame text { font-size: 13px; }
-.frame.external rect { stroke-dasharray: 4 3; }
 .frame { cursor: pointer; }
-.frame:hover rect { stroke: var(--_accent); }
-.frame.selected rect { stroke: var(--_accent); stroke-width: 2; }
+.frame:hover rect { stroke: var(--_hover); }
+.frame.selected rect { stroke: var(--_select); stroke-width: 2; }
 .edge { cursor: pointer; }
 .edge .line { fill: none; stroke: var(--_edge); stroke-width: 1.25; opacity: .15; } /* resting arrows stay faint; they come forward on hover, selection and in a flow */
 .edge .hit { fill: none; stroke: transparent; stroke-width: 12; }
 .edge.async .line { stroke-dasharray: 5 4; }
 .edge:hover .line { stroke: var(--_fg); opacity: 1; }
-.edge.selected .line, .edge.active .line { stroke: var(--_accent); stroke-width: 2.25; opacity: 1; }
-.edge.done .line { stroke: var(--_fg); opacity: .8; }
+.edge.selected .line, .edge.active .line { stroke: var(--_select); stroke-width: 2; opacity: 1; }
+.edge.done .line { opacity: .75; } /* a step already passed: grey, but firmer than the ones to come */
 .edge text { fill: var(--_muted); font-size: 11px; font-family: var(--_font); paint-order: stroke; stroke: var(--_surface); stroke-width: 4px; stroke-linejoin: round; }
 .edge.active text { fill: var(--_accent); }
-.mk path { fill: var(--_edge); }
-.mk.mk-accent path { fill: var(--_accent); }
-.mk.mk-fg path { fill: var(--_fg); }
+.mk path { fill: var(--_edge); stroke: var(--_edge); stroke-width: 4; stroke-linejoin: round; }
+.mk.mk-accent path { fill: var(--_select); stroke: var(--_select); }
 .seqnav[hidden] { display: none; }
 .seqnav { display: inline-flex; align-items: center; gap: 6px; margin: 0 2px 0 6px; color: var(--_muted); font-size: 13px; font-variant-numeric: tabular-nums; }
-.seqnav button { border: 1px solid var(--_border); color: var(--_fg); padding: 1px 8px; }
+.seqnav button { color: var(--_fg); padding: 1px 8px; }
 button:disabled { opacity: .4; cursor: default; }
-.band rect { fill: color-mix(in srgb, var(--_fg) 2.5%, transparent); }
-:host(.seq) .band rect { fill: none; }
 .band { cursor: default; }
 .band:hover rect { stroke: var(--_border); }
 .fold { cursor: pointer; }
@@ -1304,7 +1351,8 @@ button:disabled { opacity: .4; cursor: default; }
 .squash:hover text, .squash:focus-visible text { fill: var(--_accent); }
 .squash:focus { outline: none; }
 .node.squashed { cursor: pointer; }
-.node.squashed:hover :is(.shape, .stack), .node.squashed:focus-visible :is(.shape, .stack) { stroke: var(--_accent); }
+.node.squashed:hover .shape { stroke: var(--_hover); }
+.node.squashed:focus-visible .shape { stroke: var(--_accent); }
 .life { stroke: var(--_border); stroke-width: 1; stroke-dasharray: 3 4; opacity: .5; }
 .life.on { opacity: 1; } /* the two lifelines the current step runs between */
 .seq-cur { fill: var(--_tint); }
@@ -1315,37 +1363,39 @@ button:disabled { opacity: .4; cursor: default; }
 .seq-phase text { fill: var(--_fg); font-size: 15px; font-weight: 600; font-family: var(--_font); paint-order: stroke; stroke: var(--_surface); stroke-width: 6px; stroke-linejoin: round; }
 .seq-phase.current text { fill: var(--_accent); }
 .seq-phase:hover text { fill: var(--_fg); }
-.seq-msg .dot { fill: var(--_edge); opacity: .4; }
 /* A step label sits on a plate of the page colour, so lifelines and bands stop at the text instead of crossing it. */
 .seq-msg .plate { fill: var(--_surface); stroke: none; }
-.seq-rail { stroke: var(--_border); stroke-width: 2; }
 .seq-fold { cursor: pointer; }
-.seq-fold rect { fill: var(--_surface); stroke: var(--_edge); stroke-width: 1; opacity: 1; }
-.seq-fold text { fill: var(--_fg); font-size: 11px; font-weight: 600; font-family: var(--_font); stroke: none; }
-.seq-fold.open rect { stroke: var(--_border); }
-.seq-fold.open text { fill: var(--_muted); }
-.seq-fold:hover rect, .seq-fold:focus-visible rect { stroke: var(--_accent); }
-.seq-fold:hover text, .seq-fold:focus-visible text { fill: var(--_accent); }
+.seq-fold .hit { fill: transparent; stroke: none; }
+.seq-fold circle { fill: var(--_grey-under); stroke: transparent; stroke-width: 1; }
+.seq-fold .chev { fill: none; stroke: var(--_fg); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.seq-fold.open circle { fill: var(--_grey); }
+.seq-fold.open .chev { stroke: var(--_muted); }
+/* Grey sinks into the current step's blue row, so the button takes the accent there. */
+.seq-msg.active .seq-fold circle { fill: var(--_tint-under); }
+.seq-msg.active .seq-fold .chev { stroke: var(--_accent); }
+.seq-fold:hover circle { stroke: var(--_hover); }
+.seq-fold:focus-visible circle { stroke: var(--_accent); }
+.seq-fold:hover .chev, .seq-fold:focus-visible .chev { stroke: var(--_accent); }
 .seq-fold:focus { outline: none; }
 .seq-msg.active .plate { fill: var(--_tint); }
 .seq-msg .seq-label { fill: var(--_muted); font-size: ${FONT}px; font-family: var(--_font); stroke: none; }
 .seq-msg.todo .line { opacity: .3; }
 .seq-msg.todo .seq-proto { opacity: .5; }
 .seq-msg.active .seq-proto { fill: var(--_fg); stroke: var(--_tint); }
-.seq-msg.done .seq-label { fill: var(--_fg); }
-.seq-msg.done .dot { fill: var(--_fg); opacity: .8; }
 .seq-msg.active .seq-label { fill: var(--_fg); }
-.seq-msg.active .dot { fill: var(--_accent); opacity: 1; }
 .seq-msg:hover .seq-label { fill: var(--_fg); }
 :host { --_chg: var(--calmview-changed, var(--_accent)); --_add: var(--calmview-added, var(--_chg)); --_del: var(--calmview-removed, var(--_muted)); }
 /* Proposal diff, quiet style: one change hue, the kind of change carried by form and a small glyph,
    untouched parts faded back so the changes stand out by contrast rather than by colour. */
 .node.d-same text { fill: color-mix(in srgb, var(--_muted) 65%, var(--_surface)); }
-.node.d-same .shape, .node.d-same .stack { stroke: color-mix(in srgb, var(--_border) 55%, var(--_surface)); }
+.node.d-same:not(.selected, .active) .shape { fill: color-mix(in srgb, var(--_fill) 55%, var(--_surface)); }
+.node.d-same .stack { fill: color-mix(in srgb, var(--_under) 55%, var(--_surface)); }
+.node.d-same .cap { stroke: color-mix(in srgb, var(--_under) 55%, var(--_surface)); }
 .node.d-same .glyph { stroke: color-mix(in srgb, var(--_muted) 60%, var(--_surface)); }
 .node.d-same:is(:hover, .selected, .active) text { fill: var(--_fg); }
-.node.d-same:hover .shape { stroke: var(--_accent); }
-.node.d-same.selected .shape, .node.d-same.active .shape { stroke: var(--_accent); }
+.node.d-same:hover .shape { stroke: var(--_hover); }
+.node.d-same.selected .shape { stroke: var(--_select); }
 .node.d-added .shape { stroke: var(--_add); stroke-width: 1.75; }
 .node.d-changed .shape { stroke: var(--_chg); stroke-width: 1.75; }
 .node.d-inside .shape { stroke: var(--_chg); stroke-width: 1.25; }
@@ -1438,9 +1488,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
             <button type="button" data-t="infra" aria-pressed="false" title="Show databases and message brokers">Infrastructure</button>
             <button type="button" data-t="allSteps" aria-pressed="false" title="Unfold every step, implementation included" hidden>All steps</button>
           </div>
-          <span class="tdiv" aria-hidden="true"></span>
           <span class="seqnav" part="step-nav" hidden></span>
-          <span class="pick"><select class="flows" part="flow-select" aria-label="Step through a flow"></select><button type="button" class="exit" part="flow-exit" data-go="__exit-flow" aria-label="Exit flow" title="Exit flow (Esc)" tabindex="-1">×</button></span>
+          <span class="pick"><select class="flows" part="flow-select" aria-label="Step through a flow"></select><button type="button" class="exit" part="flow-exit" data-go="__exit-flow" aria-label="Exit flow" title="Exit flow (Esc)" tabindex="-1">${CROSS}</button></span>
         </div>
       </div>
       <p class="context" part="context"></p>
@@ -1906,7 +1955,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return INFRA_TYPES.has(n.type) || this.m.brokers.has(id)
   }
   // A group counts as external when every part of it is external (e.g. the systems of one outside party),
-  // so it keeps the outer columns and the dashed outline.
+  // so it keeps the outer columns and the grey fill.
   isExternal(n) {
     if (n.type === 'actor' || n.meta['view-internal']) return false
     if (this.diff && this.diff.nodes.get(n.id) === 'added') return false
@@ -2271,13 +2320,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const SQ = 16 // room for a band's squash toggle
     const sizes = new Map()
     for (const id of new Set([...ids, ...framed])) {
-      const n = N.get(id)
-      const db = n.type === 'database'
-      const lines = wrap(n.name, db ? DB_CHARS : 16, db ? DB_WORD : 16)
-      const longest = Math.max(...lines.map((l) => l.length))
-      const extra = n.type === 'actor' ? 18 : 0
-      const h = (lines.length > 1 ? 50 : 36) + (db ? 2 * CAP : 0)
-      sizes.set(id, { w: Math.min(db ? 120 : 150, Math.max(db ? 88 : 96, Math.round(longest * 7.1) + 24 + extra)), h, lines })
+      sizes.set(id, nodeSize(N.get(id), HEAD_CHARS, 96))
     }
     let depth = 0
     const measure = (g, d) => {
@@ -2350,7 +2393,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const broker = [h.from, h.to].find((id) => this.m.brokers.has(id))
       if (proto && broker && N.get(broker).name.toLowerCase().includes(proto.toLowerCase())) proto = ''
       const under = proto && h.from !== h.to ? 12 : 0
-      // A step with steps under it: folded, its arrow is drawn doubled with a count at its end.
+      // A step with steps under it: a button at the end of its arrow shows and hides them.
       const fold = h.step.kids ? { open: !!h.step.open, n: h.step.kids } : null
       const row = { ...h, y, lines, fold, full: text, proto, lx, ax: a.cx, bx: b.cx, h: 12 + lines.length * LINE + (h.from === h.to ? 28 : 14) + under }
       y += row.h
@@ -2374,16 +2417,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const out = []
     const pad = 12
     const active = view.rows[s.step]
-    out.push(`<defs>
-      <marker id="mk" class="mk" viewBox="0 0 10 10" refX="${MK_REF}" refY="5" markerUnits="userSpaceOnUse" markerWidth="${MK_SIZE}" markerHeight="${MK_SIZE}" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>
-      <marker id="mk-accent" class="mk mk-accent" viewBox="0 0 10 10" refX="${MK_REF}" refY="5" markerUnits="userSpaceOnUse" markerWidth="${MK_SIZE}" markerHeight="${MK_SIZE}" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>
-      <marker id="mk-fg" class="mk mk-fg" viewBox="0 0 10 10" refX="${MK_REF}" refY="5" markerUnits="userSpaceOnUse" markerWidth="${MK_SIZE}" markerHeight="${MK_SIZE}" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>
-    </defs>`)
+    out.push(MARKERS)
     // Bands, outermost first, so nested ones draw on top.
     for (const f of view.frames) {
       const n = N.get(f.id)
       const cls = `frame band${this.isExternal(n) ? ' external' : ''}`
-      out.push(`<g class="${cls}" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><rect x="${r1(f.x)}" y="${r1(f.y)}" width="${r1(f.w)}" height="${r1(f.h)}" rx="10"/><text x="${r1(f.x + 26)}" y="${r1(f.y + 16)}">${esc(f.title)}</text></g>`)
+      out.push(`<g class="${cls}" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><rect x="${r1(f.x)}" y="${r1(f.y)}" width="${r1(f.w)}" height="${r1(f.h)}" rx="14"/><text x="${r1(f.x + 26)}" y="${r1(f.y + 16)}">${esc(f.title)}</text></g>`)
       // The toggle that squashes the band into one lifeline.
       out.push(`<g class="squash" data-squash="${esc(f.id)}" tabindex="0" role="button" aria-label="${esc(`Squash ${n.name} into one lifeline`)}"><title>Squash ${esc(n.name)} into one lifeline</title><rect x="${r1(f.x + 4)}" y="${r1(f.y + 2)}" width="20" height="20" fill="transparent"/><text x="${r1(f.x + 14)}" y="${r1(f.y + 16)}" text-anchor="middle">⊟</text></g>`)
     }
@@ -2399,13 +2438,14 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       heads.push(`<line class="life${on}" x1="${r1(c.cx)}" y1="${r1(lifeTop)}" x2="${r1(c.cx)}" y2="${r1(lifeTop + view.gap)}"/>`)
     }
     // Active row: a tinted stripe across the whole width, over the lifelines so none run through it.
-    if (active) out.push(`<rect class="seq-cur" x="${-pad / 2}" y="${r1(active.y)}" width="${r1(view.W + pad)}" height="${r1(active.h)}" rx="6"/>`)
+    if (active) out.push(`<rect class="seq-cur" x="${-pad / 2}" y="${r1(active.y)}" width="${r1(view.W + pad)}" height="${r1(active.h)}" rx="10"/>`)
     for (const [id, c] of view.cols) {
       const n = N.get(id)
       const z = view.sizes.get(id)
       const b = { x: c.x, y: view.headTop, w: z.w, h: z.h }
       let cls = 'node'
       if (this.isExternal(n)) cls += ' external'
+      else if (n.type === 'actor') cls += ' actor'
       if (view.framed.has(id)) cls += ' container'
       const squashed = view.squashed.has(id)
       if (squashed) cls += ' squashed'
@@ -2424,13 +2464,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const base = p.y + p.h - 12
       out.push(`<g class="seq-phase${cur ? ' current' : ''}" data-step="${p.at}" data-phase="1" role="heading" aria-level="3" aria-label="${esc(`Phase: ${p.name}, steps ${view.rows[p.at].step.num} to ${view.rows[p.end - 1].step.num}`)}"><rect class="hit-row" x="${-pad / 2}" y="${r1(p.y)}" width="${r1(view.W + pad)}" height="${r1(p.h)}"/><text x="0" y="${r1(base)}">${esc(p.name)}</text></g>`)
     }
-    // Steps under another step: a rail down the left edge beside them, one more per level.
-    for (const r of view.rows) {
-      for (let d = 2; d <= (r.step.depth || 1); d++) {
-        const x = -pad + 2 + (d - 2) * 4
-        out.push(`<line class="seq-rail" x1="${r1(x)}" y1="${r1(r.y)}" x2="${r1(x)}" y2="${r1(r.y + r.h)}"/>`)
-      }
-    }
     // Messages.
     for (const r of view.rows) {
       const ay = r.y + r.h - 12 - (r.proto && r.from !== r.to ? 12 : 0)
@@ -2442,28 +2475,26 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         marker = 'mk-accent'
       } else if (r.i < s.step) {
         cls += ' done'
-        marker = 'mk-fg'
       } else cls += ' todo'
+      const lx = r.ax + 30 // a self-call's far side
+      // Every point is an absolute x,y pair, which trimEnd needs to stop the line short of its arrowhead.
       const d =
         r.from === r.to
-          ? `M${r1(r.ax)},${r1(ay - 20)} H${r1(r.ax + 30)} V${r1(ay)} H${r1(r.ax + 2)}`
-          : `M${r1(r.ax + (r.bx > r.ax ? 2 : -2))},${r1(ay)} H${r1(r.bx)}`
+          ? `M${r1(r.ax)},${r1(ay - 20)} L${r1(lx - 6)},${r1(ay - 20)} Q${r1(lx)},${r1(ay - 20)} ${r1(lx)},${r1(ay - 14)} L${r1(lx)},${r1(ay - 6)} Q${r1(lx)},${r1(ay)} ${r1(lx - 6)},${r1(ay)} L${r1(r.ax + 2)},${r1(ay)}`
+          : `M${r1(r.ax)},${r1(ay)} L${r1(r.bx)},${r1(ay)}`
       const ty = r.y + 17
       const label = r.lines.map((l, k) => `<tspan x="${r1(r.lx)}" y="${r1(ty + k * LINE)}">${esc(l)}</tspan>`).join('')
-      // Folded: a second line just above the arrow, stopping short of its head, so the arrow reads as a
-      // stack (as a squashed container's head does); a badge past the arrowhead says how many steps
-      // it holds and unfolds them. Unfolded, the arrow is single and the badge reads −.
+      // A chevron button past the arrowhead: down shows the steps folded under this one, up hides them.
+      // No count on it: next to numbered steps it reads as a step number, so only the tip has it.
       let fold = ''
       if (r.fold) {
         const self = r.from === r.to
         const right = self || r.bx > r.ax
-        const twin = !r.fold.open && !self ? `<path class="line twin" d="M${r1(r.ax + (right ? 2 : -2))},${r1(ay - 4)} H${r1(r.bx + (right ? -8 : 8))}"/>` : ''
-        const txt = r.fold.open ? '−' : String(r.fold.n)
-        const bw = 12 + txt.length * 6.5
-        const bx = self ? r.ax + 38 : right ? r.bx + 8 : r.bx - 8 - bw
-        const by = (self ? ay - 10 : ay) - 8
-        const what = `${r.fold.open ? 'Hide' : 'Show'} the ${r.fold.n} step${r.fold.n > 1 ? 's' : ''} under step ${r.step.num}`
-        fold = `${twin}<g class="seq-fold${r.fold.open ? ' open' : ''}" data-unfold="${r.step.fi}" tabindex="0" role="button" aria-expanded="${r.fold.open}" aria-label="${esc(what)}"><title>${esc(what)}</title><rect x="${r1(bx)}" y="${r1(by)}" width="${r1(bw)}" height="16" rx="8"/><text x="${r1(bx + bw / 2)}" y="${r1(by + 12)}" text-anchor="middle">${txt}</text></g>`
+        const cx = self ? r.ax + 46 : right ? r.bx + 16 : r.bx - 16
+        const cy = self ? ay - 10 : ay
+        const tip = r.fold.open ? -1.75 : 1.75 // which way the chevron points
+        const what = `${r.fold.open ? 'Hide' : 'Show'} the ${r.fold.n > 1 ? `${r.fold.n} steps` : 'step'} under step ${r.step.num}`
+        fold = `<g class="seq-fold${r.fold.open ? ' open' : ''}" data-unfold="${r.step.fi}" tabindex="0" role="button" aria-expanded="${r.fold.open}" aria-label="${esc(what)}"><title>${esc(what)}</title><rect class="hit" x="${r1(cx - 12)}" y="${r1(cy - 12)}" width="24" height="24"/><circle cx="${r1(cx)}" cy="${r1(cy)}" r="8"/><path class="chev" d="M${r1(cx - 3.5)},${r1(cy - tip)} L${r1(cx)},${r1(cy + tip)} L${r1(cx + 3.5)},${r1(cy - tip)}"/></g>`
       }
       // The plate's size is estimated here and fitted to the drawn text below.
       const tw = Math.max(...r.lines.map((l) => l.length)) * 6.6
@@ -2471,8 +2502,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         <title>${esc(r.full)}</title><rect class="hit-row" x="${-pad / 2}" y="${r1(r.y)}" width="${r1(view.W + pad)}" height="${r1(r.h)}"/>
         <rect class="plate" x="${r1(r.lx - tw / 2 - PLATE)}" y="${r1(ty - 11 - PLATE / 2)}" width="${r1(tw + PLATE * 2)}" height="${r1(r.lines.length * LINE + PLATE)}" rx="4"/>
         <path class="line" d="${trimEnd(d, MK_TRIM)}" marker-end="url(#${marker})"/>${fold}
-        ${r.from === r.to ? '' : `<circle class="dot" cx="${r1(r.ax)}" cy="${r1(ay)}" r="2.5"/>`}
-        <text class="seq-label" text-anchor="middle">${label}</text>${r.proto ? (r.from === r.to ? `<text class="seq-proto" x="${r1(r.ax + 38)}" y="${r1(ay - 6)}">${esc(r.proto)}</text>` : `<text class="seq-proto" x="${r1((r.ax + r.bx) / 2)}" y="${r1(ay + 14)}" text-anchor="middle">${esc(r.proto)}</text>`) : ''}</g>`)
+        <text class="seq-label" text-anchor="middle">${label}</text>${r.proto ? (r.from === r.to ? `<text class="seq-proto" x="${r1(r.ax + (fold ? 60 : 38))}" y="${r1(ay - 6)}">${esc(r.proto)}</text>` : `<text class="seq-proto" x="${r1((r.ax + r.bx) / 2)}" y="${r1(ay + 14)}" text-anchor="middle">${esc(r.proto)}</text>`) : ''}</g>`)
     }
     const cut = lifeTop + view.gap // where the heads strip ends and the diagram below it begins
     // Little room above the heads, so they sit close under the flow's description: bands start at the
@@ -2501,6 +2531,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // Render
 
   update(write = true) {
+    labelFont = getComputedStyle(this).fontFamily || labelFont
     if (!this.m) return
     this.hideTip()
     const hadFocus = !!this.shadowRoot.activeElement
@@ -2639,11 +2670,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       }
     }
 
-    out.push(`<defs>
-      <marker id="mk" class="mk" viewBox="0 0 10 10" refX="${MK_REF}" refY="5" markerUnits="userSpaceOnUse" markerWidth="${MK_SIZE}" markerHeight="${MK_SIZE}" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>
-      <marker id="mk-accent" class="mk mk-accent" viewBox="0 0 10 10" refX="${MK_REF}" refY="5" markerUnits="userSpaceOnUse" markerWidth="${MK_SIZE}" markerHeight="${MK_SIZE}" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>
-      <marker id="mk-fg" class="mk mk-fg" viewBox="0 0 10 10" refX="${MK_REF}" refY="5" markerUnits="userSpaceOnUse" markerWidth="${MK_SIZE}" markerHeight="${MK_SIZE}" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>
-    </defs>`)
+    out.push(MARKERS)
 
     // Frames: the container drilled into, and every container opened in place
     if (view.frames) {
@@ -2655,15 +2682,15 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         const fd = this.dNode(f.id)
         if (fd) cls += ` d-${fd}`
         out.push(`<g class="${cls}" data-id="${esc(f.id)}" data-frame="1" tabindex="0" role="button" aria-label="${esc(f.title || n.name)}">
-          <rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="10"/></g>`)
+          <rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="22"/></g>`)
       }
     }
     // Frame titles go above the edges, so an arrow crossing into a frame doesn't cover its name.
     // A container opened in place has a − before its name that closes it again.
     const frameTitles = (view.frames || []).map((f) => {
       const name = f.title || N.get(f.id).name
-      const title = `<g class="frame" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><text x="${f.x + (f.open ? 26 : 12)}" y="${f.y + 18}">${esc(name)}</text></g>`
-      return f.open ? title + foldToggle(f.id, name, f.x + 4, f.y + 4) : title
+      const title = `<g class="frame" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><text x="${f.x + (f.open ? 31 : NEST_PAD)}" y="${f.y + 24}">${esc(name)}</text></g>`
+      return f.open ? title + foldToggle(f.id, name, f.x + 9, f.y + 10) : title
     })
 
     // Edges
@@ -2680,9 +2707,15 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       return !!n && (n.type === 'actor' || this.isExternal(n))
     }
     const trunks = this.trunks(view)
+    // Arrows stop at the layer behind a box that holds parts, not at the box, or it would cover their heads.
+    const reach = (id) => {
+      const b = box.get(id)
+      const stacked = b && view.kind === 'level' && !this.m.brokers.has(id) && !(view.framed && view.framed.has(id)) && N.get(id).children.some((c) => this.shown(c))
+      return stacked ? { ...b, w: b.w + STACK, h: b.h + STACK } : b
+    }
     for (const l of view.links) {
-      const A = box.get(l.a)
-      const B = box.get(l.b)
+      const A = reach(l.a)
+      const B = reach(l.b)
       if (!A || !B) continue
       const both = pairs.has(`${l.b}>${l.a}`)
       // Two-way pair: split the arrows. Side by side (the pair is drawn left/right), the left-to-right
@@ -2733,13 +2766,14 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const b = box.get(id)
       if (!b || (view.framed && view.framed.has(id))) continue
       const n = N.get(id)
-      const size = view.sizes.get(id) || nodeSize(n)
+      const lines = (view.sizes.get(id) || {}).lines || nodeSize(n).lines
       const container = n.children.some((c) => this.shown(c)) && view.kind === 'level'
       const ghost = view.ghosts.has(id)
       let cls = 'node'
       if (container) cls += ' container'
       if (ghost) cls += ' ghost'
       if (this.isExternal(n)) cls += ' external'
+      else if (n.type === 'actor') cls += ' actor'
       if (sel === id) cls += ' selected'
       else if (sel && !neighbours.has(id)) cls += ' dim'
       const nd = this.dNode(id)
@@ -2748,7 +2782,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       // A container at this level opens in place on click (its stacked box says it has parts); one
       // from another level (a ghost) goes there.
       const label = (container ? `${n.name}, ${n.children.length} parts, ${ghost ? 'go into it' : 'open here'}` : n.name) + (nd ? `, ${DIFF_WORDS[nd]}` : '')
-      out.push(`<g class="${cls}" data-id="${esc(id)}" tabindex="0" role="button" aria-label="${esc(label)}"${container && !ghost ? ' aria-expanded="false"' : ''}>${shape(n, b, container, this.m.brokers.has(id))}${text(n, b, size.lines || nodeSize(n).lines)}${nd ? badge(nd, b) : ''}</g>`)
+      out.push(`<g class="${cls}" data-id="${esc(id)}" tabindex="0" role="button" aria-label="${esc(label)}"${container && !ghost ? ' aria-expanded="false"' : ''}>${shape(n, b, container, this.m.brokers.has(id))}${text(n, b, lines)}${nd ? badge(nd, b) : ''}</g>`)
     }
 
     if (!view.ids.length) {
@@ -2948,7 +2982,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const st = flow.steps[this.s.step]
     // Headed by the step's number, so the panel names the step it describes; its label and its two ends
     // are already on screen (the highlighted row and lifeline heads), so the rest says only what they leave out.
-    const parts = [`<div class="phead"><h3>Step ${st.num}</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">×</button></div>`]
+    const parts = [`<div class="phead"><h3>Step ${st.num}</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">${CROSS}</button></div>`]
     for (const para of st.detail.split(/\n\s*\n/).filter((x) => x.trim())) parts.push(`<p>${inlineCode(para)}</p>`)
     if (!hasDetails(st)) parts.push(`<p class="muted">No details for this step.</p>`)
     for (const msg of st.messages) {
@@ -3034,7 +3068,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   proposalPanel() {
     const P = this.proposal || {}
     const opt = P.option || {}
-    const parts = [`<div class="phead"><h3>${esc(opt.name || this.m.name)}</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">×</button></div>`]
+    const parts = [`<div class="phead"><h3>${esc(opt.name || this.m.name)}</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">${CROSS}</button></div>`]
     const points = P.summary ? String(P.summary).split(/(?<=[.!?])\s+(?=[A-Z])/).filter(Boolean) : []
     if (points.length) parts.push(`<ul>${points.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`)
     // Trade-offs are written "Pro: …", "Con: …", "Risk: …"; each kind gets its own subtitle, and a
@@ -3088,7 +3122,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
   nodePanel(n) {
     const { N, edges } = this.m
-    const parts = [`<div class="phead"><h3>${esc(n.name)}<span class="chip">${esc(this.kindLabel(n))}</span></h3><button type="button" class="close" data-act="close" aria-label="Close">×</button></div>`]
+    const parts = [`<div class="phead"><h3>${esc(n.name)}<span class="chip">${esc(this.kindLabel(n))}</span></h3><button type="button" class="close" data-act="close" aria-label="Close">${CROSS}</button></div>`]
     if (this.diff) parts.push(this.diffNote(n))
     if (n.meta['category-group']) {
       // A category group has no connections of its own: list its services, each with who calls it.
@@ -3145,7 +3179,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   edgePanel(l) {
     const { N } = this.m
     const proto = protocolLabel(l.edges)
-    const parts = [`<div class="phead"><h3>${esc(N.get(l.a).name)} → ${esc(N.get(l.b).name)}${proto ? `<span class="chip">${esc(proto)}</span>` : ''}</h3><button type="button" class="close" data-act="close" aria-label="Close">×</button></div>`]
+    const parts = [`<div class="phead"><h3>${esc(N.get(l.a).name)} → ${esc(N.get(l.b).name)}${proto ? `<span class="chip">${esc(proto)}</span>` : ''}</h3><button type="button" class="close" data-act="close" aria-label="Close">${CROSS}</button></div>`]
     parts.push(`<ul>`)
     for (const e of l.edges.slice(0, 20)) {
       const inner = e.src !== l.a || e.dst !== l.b ? `<span class="muted">${esc(N.get(e.src).name)} → ${esc(N.get(e.dst).name)}</span><br>` : ''
@@ -3327,14 +3361,16 @@ function shape(n, b, container, broker) {
   const { x, y, w, h } = b
   if (n.type === 'database') {
     const e = CAP
-    return `<path class="shape" d="M${x},${y + e} a${w / 2},${e} 0 0 1 ${w},0 v${h - 2 * e} a${w / 2},${e} 0 0 1 ${-w},0 z"/><path class="glyph" d="M${x},${y + e} a${w / 2},${e} 0 0 0 ${w},0"/>`
+    return `<path class="shape" d="M${x},${y + e} a${w / 2},${e} 0 0 1 ${w},0 v${h - 2 * e} a${w / 2},${e} 0 0 1 ${-w},0 z"/><path class="cap" d="M${x},${y + e} a${w / 2},${e} 0 0 0 ${w},0"/>`
   }
+  const box = `<rect class="shape" x="${x}" y="${y}" width="${w}" height="${h}" rx="${broker ? h / 2 : 14}"/>`
   if (n.type === 'actor') {
-    return `<rect class="shape" x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}"/><circle class="glyph" cx="${x + 16}" cy="${y + h / 2 - 4}" r="3.5"/><path class="glyph" d="M${x + 10},${y + h / 2 + 8} a6,6 0 0 1 12,0"/>`
+    const gx = x + PAD_X + 6
+    const gy = y + h / 2
+    return `${box}<circle class="glyph" cx="${r1(gx)}" cy="${gy - 4}" r="3.5"/><path class="glyph" d="M${r1(gx - 6)},${gy + 7} a6,6 0 0 1 12,0"/>`
   }
-  if (broker) return `<rect class="shape" x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}"/>`
-  const stack = container ? `<rect class="stack" x="${x + 4}" y="${y + 4}" width="${w}" height="${h}" rx="8"/>` : ''
-  return `${stack}<rect class="shape" x="${x}" y="${y}" width="${w}" height="${h}" rx="8"/>`
+  // A second layer behind a box says it holds parts.
+  return (container && !broker ? `<rect class="stack" x="${x + STACK}" y="${y + STACK}" width="${w}" height="${h}" rx="14"/>` : '') + box
 }
 
 const DIFF_WORDS = { added: 'added', changed: 'changed', removed: 'removed', inside: 'changes inside' }
@@ -3353,11 +3389,12 @@ function badge(st, b) {
 }
 
 function text(n, b, lines) {
-  const cx = b.x + b.w / 2 + (n.type === 'actor' ? 8 : 0)
-  // Center a cylinder's label in its body, below the top cap.
-  const cy = b.y + b.h / 2 + (n.type === 'database' ? CAP : 0)
+  // Labels start at the left padding; a cylinder's is centred in its body, below the top cap.
+  const db = n.type === 'database'
+  const x = db ? b.x + b.w / 2 : b.x + PAD_X + (n.type === 'actor' ? GLYPH : 0)
+  const cy = b.y + b.h / 2 + (db ? CAP : 0)
   const top = cy - ((lines.length - 1) * LINE) / 2 + FONT / 3
-  return `<text text-anchor="middle">${lines.map((l, i) => `<tspan x="${r1(cx)}" y="${r1(top + i * LINE)}">${esc(l)}</tspan>`).join('')}</text>`
+  return `<text text-anchor="${db ? 'middle' : 'start'}">${lines.map((l, i) => `<tspan x="${r1(x)}" y="${r1(top + i * LINE)}">${esc(l)}</tspan>`).join('')}</text>`
 }
 
 if (globalThis.customElements && !customElements.get('calmview-map')) customElements.define('calmview-map', CalmviewMap)
