@@ -170,9 +170,16 @@ const page = async (params) => {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>live: ${esc(model)}</title>
+<script>
+// The header's dark mode switch, applied before first paint so a live reload does not flash.
+// Only a choice that differs from the system's is kept; otherwise the page follows the system.
+try { const s = localStorage.getItem('live-scheme'); if (s === 'dark' || s === 'light') document.documentElement.dataset.theme = s } catch {}
+</script>
 <style>
   :root { color-scheme: light dark; scrollbar-gutter: stable; } /* a flow is taller than its map: the scrollbar it brings must not shift the page */
   /* In dark mode the whole page is the viewer's own dark background. */
+  :root[data-theme='light'] { color-scheme: light; }
+  :root[data-theme='dark'] { color-scheme: dark; }
   :root { --page: light-dark(#fff, #121212); --ink: light-dark(#1f2328, #ededed); }
   body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--page); color: var(--ink); }
   main { padding: 0 20px 24px; }
@@ -182,6 +189,8 @@ const page = async (params) => {
   header { display: flex; gap: 8px; align-items: center; font-size: 12px; color: color-mix(in srgb, var(--ink) 60%, var(--page)); margin-bottom: 16px; }
   header select { font: inherit; color: var(--ink); background: none; border: 0; padding: 2px 0; cursor: pointer; max-width: 40ch; field-sizing: content; margin-right: 4px; }
   #live-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  #live-dark { flex: none; margin-left: auto; font: inherit; color: inherit; background: none; border: 0; padding: 2px 0; cursor: pointer; }
+  #live-dark:hover { color: var(--ink); }
   #live-status { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #16a34a; }
   #live-status.off { background: #dc2626; }
   /* The room before the map is the pinned header's own padding, not the map's margin, so once the
@@ -198,6 +207,7 @@ const page = async (params) => {
   <span id="live-status" role="status" aria-label="live reload on"></span>
   <select id="live-model" aria-label="Model">${options}</select>
   <span id="live-path" title="${esc(models.get(model))}">${esc(relative(cwd, models.get(model)))}</span>
+  <button id="live-dark" type="button" aria-pressed="false">Dark mode: off</button>
 </header>
 </div>
 <calmview-map src="/__model/${encodeURIComponent(model)}?t=${t}" deep-links pin-steps max-scale="1.5"></calmview-map>
@@ -214,6 +224,27 @@ document.getElementById('live-model').onchange = (e) => {
   q.set('model', e.target.value)
   location.href = location.pathname + '?' + q
 }
+const dark = document.getElementById('live-dark')
+const system = matchMedia('(prefers-color-scheme: dark)')
+const html = document.documentElement
+const isDark = () => (html.dataset.theme ? html.dataset.theme === 'dark' : system.matches)
+const showDark = () => {
+  dark.setAttribute('aria-pressed', isDark())
+  dark.setAttribute('aria-label', 'Dark mode')
+  dark.textContent = 'Dark mode: ' + (isDark() ? 'on' : 'off')
+}
+dark.onclick = () => {
+  const next = !isDark()
+  if (next === system.matches) delete html.dataset.theme
+  else html.dataset.theme = next ? 'dark' : 'light'
+  try {
+    if (html.dataset.theme) localStorage.setItem('live-scheme', html.dataset.theme)
+    else localStorage.removeItem('live-scheme')
+  } catch {}
+  showDark()
+}
+system.addEventListener('change', showDark)
+showDark()
 const es = new EventSource('/__live')
 es.onopen = () => { status.classList.remove('off'); status.setAttribute('aria-label', 'live reload on') }
 es.onerror = () => { status.classList.add('off'); status.setAttribute('aria-label', 'live reload off'); status.title = 'Live reload off: the server stopped' }
