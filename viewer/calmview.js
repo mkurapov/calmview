@@ -1848,6 +1848,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.attachShadow({ mode: 'open' })
     this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, diff: 'tour', at: 'now', flowAt: 'now', stop: 0, spot: null, changes: true, flowChanges: true, details: true, stepDetails: false, allSteps: false, unfold: new Map() }
     this.m = null
+    this._openIn = {} // by tab of a map with changes (see setDiff)
     // The direction each level had last, across models, so a new choice turns it only when needed.
     this._lastDir = new Map()
   }
@@ -2085,6 +2086,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.m = this.models ? this.models.both : parseModel(applyView(this.doc, view))
     this.$.aud.value = this.s.audience || ''
     // Ids differ between views (hidden nodes, merged connections), so start from the view's opening containers.
+    this._openIn = {}
     Object.assign(this.s, { open: this.startOpen(), node: null, edge: null, flow: this.startFlow(), step: 0 })
     this.fillPicker()
   }
@@ -2327,10 +2329,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const s = this.s
     if (s.diff === id || !DIFFS.some(([d]) => d === id)) return
     Object.assign(s, { node: null, edge: null, spot: null })
-    const was = s.diff
+    // Each tab keeps the containers that were open in it, for when the reader comes back to it.
+    this._openIn[s.diff] = s.open
     s.diff = id
-    if (was === 'tour') s.open = this.startOpen()
-    if (id === 'tour') this.startTour()
+    const kept = this._openIn[id]
+    s.open = kept || this.startOpen()
+    if (id === 'tour') kept ? this.goStop(s.stop || 0) : this.startTour()
   }
 
   // The toolbar's last part, on the map: how to show the changes, which side, and in the walkthrough the stop.
@@ -2418,6 +2422,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (this.cmp) {
       // A link to the map's Then side can only mean All changes.
       const d = p.get('calmview-diff') || (p.get('calmview-at') === 'then' && !p.get('calmview-flow') ? 'all' : '')
+      this._openIn = {} // a link says what is open
       if (d && !this.hasAttribute('diff')) this.setDiff(d)
       // Under an open flow it is the flow's side, else the map's.
       this.s[p.get('calmview-flow') ? 'flowAt' : 'at'] = p.get('calmview-at') === 'then' ? 'then' : 'now'
