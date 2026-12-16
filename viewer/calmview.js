@@ -1672,10 +1672,12 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .edge.active text { fill: var(--_accent); }
 /* The map's arrows come in three layers: the resting lines, each link's own path (a wire: hidden until its
    node or arrow is hovered or selected), and on top the areas that take the pointer, with the labels. */
-.rest { pointer-events: none; opacity: .42; transition: opacity ${FADE}ms ease-out; } /* on the layer, not each line, so lines that share a stretch don't add up to a darker one */
+.rest { pointer-events: none; opacity: var(--_rest, .16); transition: opacity ${FADE}ms ease-out; } /* on the layer, not each line, so lines that share a stretch don't add up to a darker one */
 .rest path { fill: none; stroke: var(--_edge); stroke-width: 1.25; }
+/* Lighter than an open group's outline (--_border), so the two don't run together. A map with changes keeps them firmer. */
+:host(.changes) { --_rest: .42; --_rest-lit: .16; }
 .rest .async, .wire.async { stroke-dasharray: 5 4; }
-.lit .rest { opacity: .16; }
+.lit .rest { opacity: var(--_rest-lit, .09); }
 .wire { pointer-events: none; fill: none; stroke: var(--_edge); stroke-width: 1.75; opacity: 0; transition: opacity ${FADE}ms ease-out, stroke ${FADE}ms ease-out; }
 .wire:is(.on, .selected) { stroke: var(--_select); opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .rest, .wire { transition: none; } }
