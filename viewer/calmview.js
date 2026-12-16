@@ -19,6 +19,7 @@
 //   el.state             the view on screen as the calmview-* part of a deep link; set it to go back to that view
 //   el.swap(model)       a new version of the same model, keeping the view where its ids still exist
 //   el.select(id, step)  shows a node, interface, relationship or flow (at a sequence number); false when the view has none
+//   el.touched           parts to mark as changed, for a branch being worked on, or null: { since: "main", parts: { "<node id>": [{ path, deleted }] } }
 //   calmview-state       the view changed: { state, audience, audienceName, selection: { id, step } | null }
 //   calmview-source      a source or definition link was clicked: { id, path, href, old }. Cancel it to open the file
 //                        yourself. href is empty without a repository; old: the file is from before the changes shown
@@ -1883,7 +1884,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   constructor() {
     super()
     this.attachShadow({ mode: 'open' })
-    this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, diff: 'tour', at: 'now', flowAt: 'now', stop: 0, spot: null, changes: true, flowChanges: true, details: true, stepDetails: false, allSteps: false, unfold: new Map() }
+    this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, diff: 'tour', at: 'now', flowAt: 'now', stop: 0, spot: null, changes: true, branch: true, flowChanges: true, details: true, stepDetails: false, allSteps: false, unfold: new Map() }
     this.m = null
     this._openIn = {} // by tab of a map with changes (see setDiff)
     // The direction the map had last, across models, so a new choice turns it only when needed.
@@ -2476,6 +2477,18 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this._model = model
     return this.load(keep)
   }
+  set touched(v) {
+    this._touched = v
+    if (this.m) this.update(false)
+  }
+  get touched() {
+    return this._touched || null
+  }
+  // The changed files of a part, when they are to be marked. A map with changes of its own marks only those.
+  touchedFiles(id) {
+    if (this.cmp || !this._touched || !this.s.branch || !this.m.N.has(id)) return []
+    return (this.m.N.get(id).from || []).flatMap((x) => this._touched.parts[x] || [])
+  }
   // What is selected, as the model file names it.
   get selection() {
     const s = this.s
@@ -2674,13 +2687,17 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   }
   // The part's own change only (all an unsquashed lifeline in the sequence view marks): added, removed or changed.
   dOwn(id) {
-    if (!this.marked()) return null
+    if (!this.marked()) return this.touchedFiles(id).length ? 'changed' : null
     const m = this.marks.nodes.get(id)
     return (m && m.status) || null
   }
   // Closed containers on the map and squashed ones in the sequence view also mark a change somewhere inside.
   dNode(id) {
+    if (!this.marked()) return this.dOwn(id) || (this.touchedInside(id) ? 'inside' : null)
     return this.dOwn(id) || (this.marked() && !this.focused() && this.dInside().has(id) ? 'inside' : null)
+  }
+  touchedInside(id) {
+    return !this.cmp && !!this._touched && [...this.m.N.keys()].some((x) => x !== id && this.touchedFiles(x).length && this.m.path(x).includes(id))
   }
   dInside() {
     if (this.m._dInside) return this.m._dInside
@@ -2985,6 +3002,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // step's details, hidden until asked for so that opening a flow doesn't shift the diagram.
   // Changes is two settings as well: hiding the marks in a flow leaves them on the map, and the other way round.
   toggleKey(b) {
+    if (b.dataset.t === 'changes' && !this.cmp) return 'branch'
     return (this.s.flow && { details: 'stepDetails', changes: 'flowChanges' }[b.dataset.t]) || b.dataset.t
   }
   // A step's details mark: shows that step's details, or hides them when they are the ones showing.
@@ -3369,7 +3387,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // a map with changes on it, whose panel lists them.
     const det = this.$.toggles.querySelector('button[data-t="details"]')
     det.hidden = flow ? !full.steps.some(hasDetails) : !this.listsChanges()
-    this.$.toggles.querySelector('button[data-t="changes"]').hidden = !this.cmp || (this.s.diff !== 'all' && !flow)
+    this.$.toggles.querySelector('button[data-t="changes"]').hidden = this.cmp ? this.s.diff !== 'all' && !flow : !this._touched
     // Collapse all only shows for a flow with bands or deeper steps. With nothing left open it
     // turns into Expand all.
     this.$.collapse.hidden = !(flow && (flow.deep || this.flowBands(full).length))
@@ -4309,6 +4327,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const { N, edges } = this.m
     const parts = [cardHead(`${esc(n.name)}<span class="chip">${esc(this.kindLabel(n))}</span>`)]
     if (this.marked()) parts.push(this.diffNote(n.id))
+    const files = this.touchedFiles(n.id)
+    if (files.length) parts.push(`<p>${statusChip('changed', `${files.length} file${files.length === 1 ? '' : 's'} changed since ${esc(this._touched.since)}`)}</p>`)
+    else if (this.touchedInside(n.id)) parts.push(`<p>${statusChip('changed', 'changes inside')}</p>`)
     if (n.meta['category-group']) {
       // A category group has no connections of its own: list its services, each with who calls it.
       parts.push(`<h4>Services</h4><ul>`)
@@ -4335,7 +4356,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const callers = edges.filter((e) => e.dst === n.id && seen(e)).map((e) => link(e, e.src))
     const calls = edges.filter((e) => e.src === n.id && seen(e)).map((e) => link(e, e.dst))
     const sources = this.sourceLinks(n).map((l) => `<li>${this.sourceLink(n.id, l.text, l.href, l.text, l.old)}</li>`)
-    parts.push(this.tabs([['Called by', callers], ['Calls', calls], ['Interfaces', ifaces], ['Source', sources]]))
+    const changed = files.slice(0, 50).map((f) => `<li>${f.deleted ? `<del>${esc(f.path)}</del>` : this.sourceLink(n.id, f.path, '', f.path)}</li>`)
+    if (files.length > 50) changed.push(`<li class="muted">${files.length - 50} more</li>`)
+    parts.push(this.tabs([['Changed', changed], ['Called by', callers], ['Calls', calls], ['Interfaces', ifaces], ['Source', sources]]))
     if (n.from && this.hasAttribute('reveal')) parts.push(`<p class="reveal">${this.revealLink(n.from[0])}</p>`)
     return parts.join('')
   }
