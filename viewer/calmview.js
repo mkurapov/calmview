@@ -1499,12 +1499,11 @@ a { color: var(--_accent); }
 .show { flex: 0 1 auto; align-self: flex-start; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-left: auto; }
 .show select { max-width: 230px; }
 /* View toggles: each its own button, apart from the others, so they read as independent on/off
-   switches (not tabs of one choice). A pressed one keeps its grey text and gets an accent tint and outline. */
+   switches (not tabs of one choice). A pressed one gets an accent tint and outline. */
 .toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .toggles[hidden] { display: none; }
-.toggles button { color: var(--_muted); padding: 2px var(--_ctl-px); }
-.toggles button:hover:not(:disabled) { color: var(--_fg); }
-.toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { color: var(--_muted); background-color: var(--_tint); border-color: var(--_hover); }
+.toggles button { padding: 2px var(--_ctl-px); }
+.toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { background-color: var(--_tint); border-color: var(--_hover); }
 .toggles button[aria-pressed='true']:hover:not(:disabled) { background-color: var(--_tint-under); }
 .context { flex: 1 1 20rem; min-width: 0; min-height: var(--_about-h, 0px); max-width: 100ch; margin: 0; color: var(--_muted); font-size: var(--_about-fs); line-height: var(--_about-lh); } /* wide enough for the longest (see firstSentence) to take two lines where there is room */
 /* On a phone the toolbar stacks and the step buttons move out of it, to a row of their own right above the
@@ -1831,9 +1830,9 @@ button:disabled { opacity: .4; cursor: default; }
    like a toggle that is on. Each half's border lies on the outline of the whole. */
 .sides { display: flex; width: fit-content; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--_border); }
 .sides[hidden] { display: none; }
-.sides button { padding: 2px calc(var(--_ctl-px) + 2px); border-color: transparent; color: var(--_muted); }
-.sides button:hover:not(:disabled) { border-color: transparent; background: none; color: var(--_fg); }
-.sides button[aria-pressed='true'], .sides button[aria-pressed='true']:hover:not(:disabled) { background-color: var(--_tint); border-color: var(--_hover); color: var(--_muted); }
+.sides button { padding: 2px calc(var(--_ctl-px) + 2px); border-color: transparent; }
+.sides button:hover:not(:disabled) { border-color: transparent; background: none; }
+.sides button[aria-pressed='true'], .sides button[aria-pressed='true']:hover:not(:disabled) { background-color: var(--_tint); border-color: var(--_hover); }
 .tour { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .tour .seqnav, :host(.compact) .tour .seqnav:not([hidden]) { flex: none; background: none; }
 /* Every stop's text lies in the same cell, so the step buttons and the map below stay where they are from one to the next. */
