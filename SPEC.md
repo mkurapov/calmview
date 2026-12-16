@@ -77,7 +77,7 @@ The model has three zoom levels, each a CALM construct the viewer can find witho
 
 One model file per team scope, owned by that team. In a single-service repo the scope is the whole repo. In a monorepo it is each team-owned area, following CODEOWNERS or top-level package folders; a monorepo owned by one team gets one file at its root. A team models only its own code. Anything outside its scope is an external `system` node, so no team needs context on another team's internals.
 
-When a repo names its own domains (bounded contexts, subsystems, product areas), a domain level sits between L0 and L1. Each domain is a `system` node with `metadata.kind: domain` that holds its services and the stores only it uses. Domain nodes have no interfaces or connections of their own; the viewer rolls their services' connections up to them when zoomed out. The rule for when to group is under Extraction skill, Domain grouping.
+When a repo names its own domains (bounded contexts, subsystems, product areas), a domain level sits between L0 and L1. Each domain is a `system` node with `metadata.kind: domain` that holds its services and the stores only it uses. Domain nodes have no interfaces or connections of their own; the viewer rolls their services' connections up to them when zoomed out. The rule for when to group is under Extraction skill, What becomes a node.
 
 ### Stitching across repos and teams
 
@@ -134,187 +134,54 @@ One CALM file serves every kind of reader. Audiences are views stored in that fi
 
 ## Extraction skill
 
-The extraction skill, `calmview:model`, reads a repo and writes or updates its CALM model. It works for any language and any deployment style. Every node, port and relationship must trace back to a file: it never invents endpoints, URLs or controls.
+`calmview:model` reads a repo and writes or updates its CALM model, for any language and any deployment style. This section holds the decisions. The procedure, lookup tables and worked examples live in [the skill](skills/model/SKILL.md) and its [reference files](skills/model/references).
 
-### Modes and scope
+### Principles
 
-| Mode | When | What it touches |
-| --- | --- | --- |
-| Full | No model yet, or a rebuild is asked for | The whole scope |
-| Incremental | A model exists and changed paths or a base ref are given | Nodes whose `metadata.sources` match a changed path, plus their relationships. Everything else stays byte-identical. |
+- **Evidence only.** Every node, port and relationship traces back to source code, deployment config or a fact the user stated. Build output and local env files never count on their own, because they keep keys the code no longer reads. A call whose target can't be traced becomes an open question, not an invented node.
+- **Same code, same model.** Ids come from the code and change only when the thing they name is renamed there. Protocols outside CALM's list go through one fixed mapping, with the real one in `metadata.protocol-detail`. A regenerated model then shows only real changes.
+- **Full or incremental.** A full run models the whole scope. Given changed paths or a base ref, an incremental run touches only the nodes whose `metadata.sources` match, and leaves everything else byte-identical.
+- **Doubt is written down.** When a run can't ask, it picks the narrower option and logs it in `metadata.open-questions`, which the validator prints and the reply repeats.
 
-- **Scope.** One file per team scope (see Model scope). In a monorepo, the skill uses the scope the user names. If none is named, it lists the candidate scopes from CODEOWNERS or top-level package folders and asks. When it can't ask, it models the whole repo and logs that choice.
-- **Size.** With more than about 8 deployable units, it runs one subagent per unit. The main run merges the results, adds the edges between units and writes the flows.
+### What becomes a node
 
-### Workflow
-
-1. **Discover deployable units.** A unit is anything that runs as its own process. Deployment config is the most trusted source: Compose, Kubernetes, Helm, Kustomize, Terraform, Pulumi, CDK, Serverless, SAM, ECS, Fly, Cloud Run, Procfile, Nomad, systemd. Next come code entrypoints such as `main`, binaries and Dockerfile `CMD`s.
-   - Libraries with no entrypoint are not nodes.
-   - Dev-only units (mock servers, seeders, LocalStack) are replaced by the system they stand in for.
-   - A repo with no units at all (a library or SDK) stops and reports that.
-2. **Decompose by listener.** Count the inbound listeners in each unit and apply the rule in the next table.
-3. **Add infrastructure and externals.**
-   - Databases and object stores → `database`, one node per logical store.
-   - Brokers → `service` if self-run, `system` if fully managed.
-   - Third parties and other teams' services → `system`. Another team's modelled service links to its model through `detailed-architecture`.
-   - Several externals run by one outside party → one `system` for the party, `composed-of` them.
-   - People → `actor`, one per role: separate apps with their own frontends get separate actors. Browser and mobile apps → `webclient`.
-4. **Group by domain.** When the repo names its domains, add a domain level between the system and its units (see Domain grouping).
-   - **Check with the user** (interactive runs only, see Judgment calls). One batch of questions about what the repo can't settle, before any wiring.
-5. **Wire relationships.** Trace each outbound call and attach it to the narrowest node (table below). Every edge gets a one-line description of what flows over it.
-6. **Write flows.** 1–5 flows, found in this order: end-to-end tests, OpenAPI / GraphQL / proto definitions, README diagrams, route handlers.
-7. **Validate.** Run the bundled checker, plus `calm validate` when the CALM CLI is available.
-
-### Decomposition rule
-
-| Listeners in a unit | Modelled as |
-| --- | --- |
-| 0 (worker, cron, function) | One `service` node, no interfaces, `metadata.kind` set |
-| 1 | One `service` node with the port as its interface. A monolith with clearly separate domains also gets module children (`metadata.kind: module`). Module splitting stops at modules, never classes or files. |
-| 2 or more | A parent with no interfaces, and one child API per listener, each with one interface, joined by `composed-of`. Feature-flagged listeners get `metadata.optional`. |
-
-Not a split: several route groups or gRPC services on one port, health or metrics endpoints on the API's port, and debugger ports.
-
-### Domain grouping
-
-Many repos organise services by domain. When they do, the model gets a level that shows domains before services. The rule came from a repo whose bounded contexts each hold several services and their own database.
-
-- **Group when** at least two domains each hold two or more units, and at least two signals agree: a shared name prefix or a folder per domain; docs that name the domains (architecture diagrams, decision records, a structure guide); a store or topic prefix per domain. One signal alone isn't enough, and the skill never invents a domain the repo doesn't name.
-- **Model** each domain as a `system` node with `metadata.kind: domain`, with its id taken from the folder that holds it or the prefix its packages share (`services/payments/` or `packages/payments-*` → `payments`). Its name is the same, plus the docs' own word for these groups when they have one ("Payments bounded context"); never a term the repo doesn't use, and never one from the user. It is `composed-of` its units and the stores only it uses. The top level lists the domains, units outside any domain (gateways, edge APIs) and shared infrastructure.
-- **Edges stay on the services.** Domain nodes carry no interfaces and no `connects` edges, so the viewer can roll edges up to the domain when zoomed out.
-- **One domain per unit.** A unit that fits two stays at the top level, with an open question.
-
-### Edge attachment
-
-| Edge | Attaches to |
-| --- | --- |
-| Inbound | The child API and its interface. Nothing connects into a parent that has listener children. |
-| Outbound from a request path (middleware, handler) | That child API or module |
-| Outbound from workers, schedulers, shared infrastructure | The parent, or the worker node when it runs as its own process |
-| Queue publish and consume | Both sides connect to the broker. The topic goes in the description. A consume step in a flow uses `destination-to-source`. |
-
-### Finding calls in any stack
-
-The skill ships a table of signals for each stack: Node/TS, Python, Go, Java/Kotlin, Rust, .NET and Ruby. The table covers how each stack starts a process, opens a listener and runs a worker. Outbound calls are traced in this order:
-
-1. Config values (`*_URL`, `*_HOST`, `*_TOPIC`, `.env.example`, Helm values)
-2. Service-discovery hostnames that match a Compose or Kubernetes service
-3. SDK clients (AWS, GCP, Stripe, …)
-4. Generated clients (gRPC stubs, OpenAPI clients)
-5. Message producers
-
-Three rules keep this honest:
-
-- **Evidence.** Source code, deployment config and config schemas count. Build output (`dist/`, `.next/`) and local env files (`.env`, `.env.local`) never count on their own, because they keep keys the code no longer reads. A key in `.env.example` must be confirmed by code that reads it.
-- **Direct env reads.** Grep for `process.env.`, `os.Getenv` and the like across the source, not only the central config file. Clients often read their own URL.
-- **Calls, not imports.** An SDK becomes an outbound edge only where an API method is called. An SDK used only to verify webhooks means an inbound edge from the provider and no outbound one.
-
-If a call's target can't be traced to any of these, it goes into `open-questions` rather than becoming an invented node.
-
-### Protocol mapping
-
-CALM's protocol list has no entries for gRPC, Kafka or Redis, among others. The skill always uses one fixed mapping, so the same code always produces the same value and a regenerated model doesn't churn. The real protocol goes in `metadata.protocol-detail`.
-
-| In code | `protocol` | `protocol-detail` |
-| --- | --- | --- |
-| REST, GraphQL | `HTTP`, or `HTTPS` if TLS in production | `GraphQL` when used |
-| gRPC | `HTTP` / `HTTPS` | `gRPC` |
-| Kafka, NATS, MQTT, Redis | `TCP` | the protocol name |
-| RabbitMQ | `AMQP` | — |
-| SQL via JDBC / other drivers | `JDBC` / `TCP` | the engine |
-| Cloud SDK calls | `HTTPS` | the service, e.g. `AWS SQS` |
-| Strict mesh mTLS | `mTLS` | the app protocol |
-
-### Id patterns
-
-| Thing | Pattern |
-| --- | --- |
-| Unit | its package or workload name, e.g. `orders-service` |
-| Child API / module | `<parent>-<role>-api` / `<parent>-<module>` |
-| Domain group | the domain's folder or shared package prefix, no suffix (`payments`); the folder path joined with `-` if that clashes |
-| Interface | `<node>-<protocol or role>` |
-| Connection | `<source>-to-<destination>[-<purpose>]` |
-| Flow | `flow-<verb>-<noun>` |
-
-Ids are never renamed unless the thing they name was renamed in code.
+- **A unit is a process.** Anything that runs on its own is a unit, and deployment config is the most trusted source for finding them. Libraries are not nodes, and a dev-only stand-in is replaced by the system it stands in for. A repo with no units stops and says so.
+- **Split by listener.** A unit with two or more inbound listeners becomes a parent with one child API per listener, because each usually serves a different audience. A monolith with clearly separate domains gets module children instead. Splitting stops at modules, never classes or files.
+- **Edges attach to the narrowest node.** A call made while handling a request belongs to that API; shared or background work belongs to the parent or worker. Nothing connects into a parent that has listener children. Producers and consumers both connect to the broker.
+- **Calls, not imports.** An SDK is an outbound edge only where one of its API methods is called.
+- **Domains come from the repo.** Units are grouped when at least two domains each hold two or more units, and at least two signals agree (folders or prefixes, docs, separate stores). One signal is not enough. The name comes from the repo, never from the skill or the user. A unit that fits two domains stays at the top level.
 
 ### Judgment calls
 
-Some facts change the model but aren't in the repo: who owns the neighbouring systems, what production looks like, who reads the model, which journeys matter. An interactive run asks about them once, after discovery and before wiring, so each question names what was found:
+Some facts change the model but aren't in the repo: who owns the neighbouring systems, what production looks like, who reads the model, which journeys matter. An interactive run asks about them once, after discovery and before wiring, so each question can name what was found.
 
 - **Opt-out first.** The person running the skill may be onboarding and unable to answer. "Model from the code alone" gives the same result as a non-interactive run.
-- **Only what the code can't settle.** Neighbour ownership, gaps in production config, the model's readers (an open question, using the project's own names for them, never a fixed list; several readers become one audience view each), which candidate flows to keep, and the borderline nesting and listener calls. Whether to group by domain, and what a group is called, come from the repo's structure alone and are never asked. Never ports, protocols or call targets the code shows. No fixed number: the most model-changing questions that fit in one round (one call of the client's question tool, or one short message), never a second round. Each question is one decision with one default; facts of the same kind may share a question as a list. The rest go to open questions.
-- **Every question has a default** and accepts "not sure". A "not sure" keeps the default and becomes an open question addressed to a maintainer.
-- **Answers are evidence.** They go in `metadata.stated`, one line per fact (a partly sure answer is split into a stated fact and a maintainer question), so a node that exists only because the user said so is still traceable. Incremental runs never re-ask what `stated` answers.
-
-A non-interactive run, such as in CI, skips the questions, picks the narrower option and logs it in the document's `metadata.open-questions`. The validator prints that list and the `stated` facts, and the reply repeats both.
+- **One round, only what the code can't settle.** The questions that change the model most go first, and whatever doesn't fit becomes an open question. Ports, protocols, call targets and domain grouping are never asked about.
+- **Every question has a default** and accepts "not sure", which keeps the default and leaves a question for a maintainer.
+- **Answers are evidence.** They go in `metadata.stated`, one line per fact, so a node that exists only because the user said so is still traceable. Incremental runs don't ask again.
 
 ### Validator
 
-`check-calm.mjs` is a structural check, not a full schema validation. It fails on:
+`check-calm.mjs` checks structure and the conventions above; it is not a full schema validation, so the skill also runs `calm validate` when the CALM CLI is available. Errors are things that would break the viewer or a comparison by id, such as unknown ids or an edge into a split parent. Warnings are things a person should look at, such as a node with no source paths. The script holds the full list.
 
-- duplicate or unknown ids
-- interfaces that don't exist
-- inbound edges into a split parent
-- connections to or from a domain group node, and domain group nodes with interfaces
-- protocols outside the allowed list
-- empty `composed-of` / `interacts` lists, and flows with no steps
-- bad flow `direction` values
-- a step `detail` that isn't non-empty text, step `messages` that aren't an array, or a message with no `name` or a non-string `format`, `description` or `doc`
-- flow `phases` whose `from` isn't a step number of the flow, out of order, or with a missing or repeated name
-- flow links (`continues`, `step-flows`, `related`) to flow ids that don't exist in the file, `step-flows` keys that aren't a step number of the flow, and cycles through `continues` and `step-flows`
-- duplicate step numbers
-- unreadable JSON
+- `--root <repo>` also checks that every source path exists.
+- `--base <old file> --changed <paths>` also fails when something the changed paths don't touch was edited, renamed or dropped.
 
-It warns on:
-
-- ids that aren't kebab-case
-- nodes not in any relationship
-- gaps in step numbers
-- non-CALM keys in `details`
-- nodes in the repo with no source paths
-- domain group nodes that aren't `system` nodes
-- a `step-flows` link whose flow neither matches the step's two stops nor uses the step's relationship
-- cross-scope links (`<scope>/<flow-id>`), which it can't resolve without the stitch step
-
-Two flags add checks:
-
-- `--root <repo>` checks that every source path exists.
-- `--base <old file> --changed <paths>` fails when a node whose sources didn't change was renamed or dropped. This keeps incremental runs from churning ids.
-
-### Bundled reference material
-
-| File | Contents |
-| --- | --- |
-| `SKILL.md` | The workflow above |
-| `calm-1.3.md` | CALM document shape and enums |
-| `conventions.md` | Id patterns, metadata keys, scope and files, incremental rules |
-| `signals-by-stack.md` | Entrypoints, listeners, workers, outbound calls per language |
-| `deployment-sources.md` | What each kind of deployment config yields |
-| `protocol-mapping.md` | The fixed protocol table and queue modelling |
-| `example-rafiki.md` | Worked example: a Node monorepo with multi-listener services |
-| `example-event-driven.md` | Worked example (made-up): Go and Python services on Kafka, with a worker, a cron job and Terraform-managed AWS resources |
-| `scripts/check-calm.mjs` | The validator |
+Not built yet: checking flow links (`continues`, `step-flows`, `related`) for unknown ids and cycles.
 
 ### Later: from-docs mode (maybe)
 
-A third mode that builds the model from design documents (a wiki, ADRs, a design doc) when there is no code yet or the code lags the design. It models what the team intends to build, not what runs.
+A third mode that builds the model from design documents when there is no code yet, or the code lags the design. It models what the team intends to build, not what runs.
 
-Tried on the ILF Cards wiki (2026-12-08), starting from `overview.md`. The CALM shape, id patterns, `open-questions`, protocol mapping, the listener split, domain grouping, flows and the validator all carried over unchanged. The parts that didn't:
+Tried on the ILF Cards wiki (2026-12-08). The CALM shape, ids, listener split, flows and validator carried over unchanged. What didn't:
 
-- **Discovery.** Units come from the documents' component tables, entity pages and sequence diagrams, not from deployment config or entrypoints. `signals-by-stack.md` and `deployment-sources.md` don't apply.
-- **Sources.** `metadata.sources` points at document pages, so `--root` only proves the pages exist, not that the code matches them. Repo links and incremental runs lose their meaning for these nodes.
-- **Facts are stated, not verified.** Ports, protocols and call targets are what the text says. Anything the text leaves out (how a webhook reaches a service, which API funds a payment) goes in `open-questions`. ILF Cards needed 10.
-- **Rules that loosened.** Library and on-device components (an SDK, a keystore) stayed as nodes because a flow needed them. A document naming the tiers was accepted as enough evidence for domain grouping, where code mode wants two signals.
-- **Target vs deployed.** The documents described the target design (two ASEs), while the running environment differs (the Test Wallet plays both). The model's notes have to say which one it shows.
+- Units come from component tables and sequence diagrams, so the stack and deployment references don't apply.
+- Sources point at documents, so they prove only that a page exists. Repo links and incremental runs lose their meaning.
+- Facts are stated, not verified, so more ends up in open questions (10 for ILF Cards).
+- Some rules loosened: an SDK and a keystore stayed as nodes because a flow needed them, and one document naming the tiers was enough to group by domain.
+- The documents described a target design that differs from what is deployed, so the model has to say which one it shows.
 
-What the mode would need:
-
-- A document-level `metadata.basis: "docs"` (versus `"code"`), so the viewer and readers can tell the two apart, for example with a "from design docs" badge.
-- Its own reference: where to look in a wiki (overview, component and entity pages, flow pages), and how to read sequence diagrams into relationships and flows.
-- A reconcile step: when the code exists, run code mode and compare by id. Differences show where docs and code disagree. That makes this mode a cheap starting point, not a replacement.
-
-It conflicts with a current non-goal ("the model comes from code and config only"), so adopting it means narrowing that line to code-basis models.
+It would need a `metadata.basis` of `"docs"` or `"code"` that the viewer shows, its own reference for reading a wiki, and a step that compares the result by id with a code-based model once code exists. It conflicts with a current non-goal ("the model comes from code and config only"), so adopting it means narrowing that line to code-basis models.
 
 ## Renderer
 
