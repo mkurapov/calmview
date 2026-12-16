@@ -1748,8 +1748,9 @@ button:disabled { opacity: .4; cursor: default; }
 .seq-msg.active .seq-proto { fill: var(--_fg); stroke: var(--_tint); }
 .seq-msg.active .seq-label { fill: var(--_fg); }
 .seq-msg:hover .seq-label { fill: var(--_fg); }
-/* Changes between two points in time. Each kind has its own colour and its own form (outline, dash, badge),
-   so none is told by colour alone, and what didn't change steps back. */
+/* Changes between two points in time. Each kind has its own colour and its own badge, and what is removed is
+   struck through with dashed arrows, so none is told by colour alone. A changed box is a soft fill without an outline,
+   like any other box: full-strength colour is kept for hover and selection, so a map where most is new stays calm. */
 :host { --_add: var(--calmview-added, #2c7a4b); --_chg: var(--calmview-changed, #94620a); --_del: var(--calmview-removed, #b04a3f); }
 :host([data-theme='dark']) { --_add: var(--calmview-added, #6cc08b); --_chg: var(--calmview-changed, #d9a648); --_del: var(--calmview-removed, #e58a7f); }
 .node.d-same text { fill: color-mix(in srgb, var(--_muted) 75%, var(--_surface)); }
@@ -1758,23 +1759,32 @@ button:disabled { opacity: .4; cursor: default; }
 .node.d-same.container:not(.selected, .active, :hover) .shape { stroke: var(--_grey-under); }
 .node:is(.d-same, .d-inside) .stack { fill: color-mix(in srgb, var(--_grey-under) 55%, var(--_surface)); }
 .node.d-same:is(:hover, .selected, .active) text { fill: var(--_fg); }
-.node.d-added .shape { fill: color-mix(in srgb, var(--_add) 12%, var(--_surface)); stroke: var(--_add); stroke-width: 1.5; }
-.node.d-changed .shape { fill: color-mix(in srgb, var(--_chg) 12%, var(--_surface)); stroke: var(--_chg); stroke-width: 1.5; }
-.node.d-inside .shape { fill: color-mix(in srgb, var(--_grey) 60%, var(--_surface)); stroke: var(--_chg); stroke-width: 1.25; stroke-dasharray: 2 3; }
-.node.d-removed .shape { fill: var(--_surface); stroke: var(--_del); stroke-width: 1.25; stroke-dasharray: 5 4; }
+:is(.node, .dbadge, .rest, .frame):is(.d-added, .added) { --_mark: var(--_add); }
+:is(.node, .dbadge, .rest, .frame):is(.d-changed, .d-inside, .changed, .inside) { --_mark: var(--_chg); }
+:is(.node, .dbadge, .rest, .frame):is(.d-removed, .removed) { --_mark: var(--_del); }
+.node:is(.d-added, .d-changed, .d-removed) .shape { fill: color-mix(in srgb, var(--_mark) 17%, var(--_surface)); stroke: transparent; stroke-width: 1.5; }
+.node:is(.d-added, .d-changed, .d-removed) :is(.stack, .cap) { --_under: color-mix(in srgb, var(--_mark) 34%, var(--_surface)); }
+.node:is(.d-added, .d-changed, .d-removed).container .shape { stroke: color-mix(in srgb, var(--_mark) 40%, var(--_surface)); stroke-width: 1.25; }
+.node.d-removed .shape { fill: color-mix(in srgb, var(--_mark) 11%, var(--_surface)); }
+.node.d-removed :is(.stack, .cap) { --_under: color-mix(in srgb, var(--_mark) 24%, var(--_surface)); }
+.node.d-inside .shape { fill: color-mix(in srgb, var(--_grey) 60%, var(--_surface)); stroke: color-mix(in srgb, var(--_mark) 55%, var(--_surface)); stroke-width: 1.25; stroke-dasharray: 2 3; }
+.node:is(.d-added, .d-changed, .d-removed, .d-inside):is(:hover, .selected, .active) .shape { stroke: var(--_mark); }
 .node.d-removed text { text-decoration: line-through; }
 .node.d-removed text { fill: var(--_muted); }
 .node:is(.d-added, .d-changed, .d-removed, .d-inside).selected .shape { stroke-width: 2.5; }
 .node.away, .frame.away { opacity: .35; }
 .dbadge .disc { stroke: var(--_surface); stroke-width: 2; }
-.dbadge .glyph { fill: none; stroke: var(--_surface); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
-.dbadge.added .disc { fill: var(--_add); } .dbadge.removed .disc { fill: var(--_del); } .dbadge:is(.changed, .inside) .disc { fill: var(--_chg); }
-.rest.d-added { opacity: 1; } .rest.d-added path { stroke: var(--_add); stroke-width: 1.75; }
-.rest.d-changed { opacity: 1; } .rest.d-changed path { stroke: var(--_chg); stroke-width: 1.75; }
-.rest.d-removed { opacity: .8; } .rest.d-removed path { stroke: var(--_del); stroke-dasharray: 4 4; }
+.dbadge .glyph { fill: none; stroke: color-mix(in srgb, var(--_mark) 80%, var(--_fg)); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.dbadge .disc { fill: color-mix(in srgb, var(--_mark) 30%, var(--_surface)); }
+.dbadge.inside .disc { fill: color-mix(in srgb, var(--_mark) 60%, var(--_surface)); } /* a plain dot, so it needs more colour */
+.rest:is(.d-added, .d-changed, .d-removed) { opacity: 1; }
+.rest:is(.d-added, .d-changed, .d-removed) path { stroke: color-mix(in srgb, var(--_mark) 60%, var(--_surface)); stroke-width: 1.5; }
+.rest.d-removed path { stroke-width: 1.25; stroke-dasharray: 4 4; }
 .rest.d-away { opacity: .12; }
 .lit .rest:is(.d-added, .d-changed, .d-removed) { opacity: .3; }
-.frame.d-added rect { stroke: var(--_add); } .frame.d-changed rect { stroke: var(--_chg); } .frame.d-removed rect { stroke: var(--_del); stroke-dasharray: 5 4; }
+.frame:is(.d-added, .d-changed, .d-removed):not(:hover, .selected) rect { stroke: color-mix(in srgb, var(--_mark) 35%, var(--_surface)); }
+.frame:is(.d-added, .d-changed, .d-removed):is(:hover, .selected) rect { stroke: var(--_mark); }
+.frame.d-removed rect { stroke-dasharray: 5 4; }
 .seq-msg .chg { fill: none; }
 .seq-msg.c-added .chg { fill: var(--_add); } .seq-msg.c-removed .chg { fill: var(--_del); }
 .seq-msg .chg-row { fill: none; stroke: none; }
