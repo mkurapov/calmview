@@ -37,7 +37,7 @@ Never rename an existing id unless the thing it names was renamed in code.
 | Key | Required | Meaning |
 |---|---|---|
 | `sources` | yes, on every node whose code or config is in this repo | Glob paths, relative to the repo root, that the node owns. Powers repo links and the "affected components" diff. Externals and actors have none. |
-| `kind` | when not a plain API | `worker`, `cron`, `function`, `module`, `library`, `domain` (a grouping `system`, see SKILL.md step 3b) |
+| `kind` | when not a plain API | `worker`, `cron`, `function`, `module`, `library`, `domain` (a grouping `system`, see SKILL.md step 3b). The map names the first four under the part's name, so a missing one reads as a plain service |
 | `audience` | no, default `public` | `internal` hides the node from published builds |
 | `optional` | no | Feature-flagged or disabled by default |
 | `resource` | for managed services | The IaC resource id |
