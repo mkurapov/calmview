@@ -1463,11 +1463,11 @@ a { color: var(--_accent); }
 .show { flex: 0 1 auto; align-self: flex-end; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-left: auto; }
 .show select { min-height: 28px; max-width: 230px; }
 /* View toggles: each its own button, apart from the others, so they read as independent on/off
-   switches (not tabs of one choice). A pressed one is tinted, with accent text and outline. */
+   switches (not tabs of one choice). A pressed one keeps its grey text and gets an accent tint and outline. */
 .toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .toggles button { min-height: 28px; color: var(--_muted); padding: 2px 10px; }
 .toggles button:hover:not(:disabled) { color: var(--_fg); }
-.toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { color: var(--_accent); background-color: var(--_tint); border-color: var(--_hover); }
+.toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { color: var(--_muted); background-color: var(--_tint); border-color: var(--_hover); }
 .toggles button[aria-pressed='true']:hover:not(:disabled) { background-color: var(--_tint-under); }
 .context { flex: 1 1 20rem; min-width: 0; min-height: var(--_about-h, 0px); max-width: 72ch; margin: 0; color: var(--_muted); font-size: 13px; }
 /* On a phone the toolbar stacks and the step buttons move out of it, to a row of their own right above the
