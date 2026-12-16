@@ -1458,21 +1458,25 @@ a { color: var(--_accent); }
 .bar { position: relative; isolation: isolate; padding: 20px 18px 24px; background: linear-gradient(var(--_pin-bg), var(--_pin-bg)) no-repeat 0 0 / 100% calc(100% - 12px); }
 .bar::before { content: ''; position: absolute; z-index: -1; inset: 8px 1px 12px; border: 1px solid var(--_border); border-radius: 14px; background: var(--_card); box-shadow: var(--_raise); }
 /* The controls' sizes. In a wide viewer whose diagrams may grow (.roomy, see max-scale) they grow a little too, so
-   they don't look small beside the boxes. */
-.bar { --_ctl-fs: 13px; --_ctl-h: 30px; --_ctl-px: 10px; --_title-fs: 15px; --_about-fs: 13px; --_tab-fs: 16px; }
-:host(.roomy) .bar { --_ctl-fs: 15px; --_ctl-h: 36px; --_ctl-px: 13px; --_title-fs: 17px; --_about-fs: 14px; --_tab-fs: 18px; }
+   they don't look small beside the boxes. A control is as tall as two lines of the description (--_about-lh), so
+   the text at the left lines up with the controls at the right: the title with the picker, the description with
+   the toggles. On the host, since on a phone the step buttons are outside the bar. */
+:host { --_ctl-fs: 14px; --_ctl-h: 36px; --_ctl-px: 13px; --_title-fs: 21px; --_about-fs: 13px; --_about-lh: 18px; --_tab-fs: 18px; }
+:host(.roomy) { --_ctl-fs: 16px; --_ctl-h: 42px; --_ctl-px: 16px; --_title-fs: 25px; --_about-fs: 15px; --_about-lh: 21px; --_tab-fs: 20px; }
 .row { display: flex; align-items: center; gap: 8px 20px; }
-.row + .row { flex-wrap: wrap; margin-top: 6px; }
+/* The room below makes the description's last line as far from the card's edge as the title is at the top. */
+.row + .row { flex-wrap: wrap; margin-top: 10px; padding-bottom: 5px; }
+:host(.roomy) .row + .row { padding-bottom: 6px; }
 /* Every control has a faint outline, so it reads as a button. The next thing to do has a darker
    one: picking a flow on the map (in bold, too), Next in a flow. */
-:is(.bar, .seqnav) :is(button, select) { font-size: var(--_ctl-fs, 13px); min-height: var(--_ctl-h, 30px); background-color: transparent; border-color: var(--_border); border-radius: 10px; }
-:is(.bar, .seqnav) button { padding-inline: var(--_ctl-px, 10px); }
-:is(.bar, .seqnav) select { padding-left: var(--_ctl-px, 10px); }
+:is(.bar, .seqnav) :is(button, select) { font-size: var(--_ctl-fs); min-height: var(--_ctl-h); background-color: transparent; border-color: var(--_border); border-radius: 10px; }
+:is(.bar, .seqnav) button { padding-inline: var(--_ctl-px); }
+:is(.bar, .seqnav) select { padding-left: var(--_ctl-px); }
 :is(.bar, .seqnav) :is(button, select):hover:not(:disabled) { border-color: var(--_border); background-color: var(--_grey); }
 :host(:not(.seq)) .pick :is(select, .start), :host(:not(.seq)) .pick :is(select, .start):hover:not(:disabled), .seqnav [data-go='__next'], .seqnav [data-go='__next']:hover:not(:disabled) { border-color: var(--_edge); }
 :host(:not(.seq)) .pick :is(select, .start) { font-weight: 600; }
 /* The title (Overview, or the open flow's name) takes what the controls leave and wraps its own text. */
-.title { flex: 1 1 0; min-width: 0; min-height: var(--_title-h, 0px); align-content: center; font-size: var(--_title-fs); }
+.title { flex: 1 1 0; min-width: 0; min-height: var(--_title-h, 0px); align-content: center; font-size: var(--_title-fs); line-height: 1.2; }
 .title .here { font-weight: 600; }
 .flow { flex: none; display: flex; align-items: center; gap: 20px; margin-left: auto; }
 /* The picker's slot is as wide as the longest flow name (--_pick-w, see sizePicker). On the map the picker
@@ -1485,27 +1489,28 @@ a { color: var(--_accent); }
 .exit svg, .close svg { width: 10px; height: 10px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 :host(.seq) .pick { border: 1px solid var(--_border); border-radius: 10px; overflow: hidden; }
 :host(.seq) .pick :is(select, .exit) { min-height: calc(var(--_ctl-h) - 2px); border: 0; border-radius: 0; }
-:host(.seq) .pick .exit { display: grid; place-items: center; width: calc(var(--_ctl-h) + 5px); padding: 0; border-left: 1px solid var(--_border); color: var(--_muted); } /* 34 or 40 inside the divider: an even width puts the 10px cross on whole pixels, so it stays sharp */
+:host(.seq) .pick .exit { display: grid; place-items: center; width: calc(var(--_ctl-h) + 5px); padding: 0; border-left: 1px solid var(--_border); color: var(--_muted); } /* 40 or 46 inside the divider: an even width puts the 10px cross on whole pixels, so it stays sharp */
 :host(.seq) .pick .exit:hover { color: var(--_fg); border-color: var(--_border); }
 /* The slot clips its corners, so a focus ring is drawn inside it. */
 :host(.seq) .pick :focus-visible { outline-offset: -2px; }
 :host(.seq) .pick select:focus-visible { border-radius: 9px 0 0 9px; }
 :host(.seq) .pick .exit:focus-visible { border-radius: 0 9px 9px 0; }
-/* The row keeps the room its picker and toggles need at its right end, along the toolbar's bottom. */
-.show { flex: 0 1 auto; align-self: flex-end; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-left: auto; }
-.show select { min-height: calc(var(--_ctl-h) - 2px); max-width: 230px; }
+/* The row keeps the room its picker and toggles need at its right end, level with the description's first two lines. */
+.show { flex: 0 1 auto; align-self: flex-start; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-left: auto; }
+.show select { max-width: 230px; }
 /* View toggles: each its own button, apart from the others, so they read as independent on/off
    switches (not tabs of one choice). A pressed one keeps its grey text and gets an accent tint and outline. */
 .toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .toggles[hidden] { display: none; }
-.toggles button { min-height: calc(var(--_ctl-h) - 2px); color: var(--_muted); padding: 2px var(--_ctl-px); }
+.toggles button { color: var(--_muted); padding: 2px var(--_ctl-px); }
 .toggles button:hover:not(:disabled) { color: var(--_fg); }
 .toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { color: var(--_muted); background-color: var(--_tint); border-color: var(--_hover); }
 .toggles button[aria-pressed='true']:hover:not(:disabled) { background-color: var(--_tint-under); }
-.context { flex: 1 1 20rem; min-width: 0; min-height: var(--_about-h, 0px); max-width: 72ch; margin: 0; color: var(--_muted); font-size: var(--_about-fs); }
+.context { flex: 1 1 20rem; min-width: 0; min-height: var(--_about-h, 0px); max-width: 100ch; margin: 0; color: var(--_muted); font-size: var(--_about-fs); line-height: var(--_about-lh); } /* wide enough for the longest (see firstSentence) to take two lines where there is room */
 /* On a phone the toolbar stacks and the step buttons move out of it, to a row of their own right above the
    diagram (see placeSteps): the one part of the toolbar that pins there. */
 :host(.compact) .row { flex-wrap: wrap; }
+:host(.compact) .row + .row { padding-bottom: 0; } /* the toggles come last here */
 :host(.compact) :is(.title, .flow, .context) { flex: 1 0 100%; }
 :host(.compact) .flow { min-width: 0; }
 :host(.compact) .pick { width: 100%; }
@@ -1817,7 +1822,7 @@ button:disabled { opacity: .4; cursor: default; }
    like a toggle that is on. Each half's border lies on the outline of the whole. */
 .sides { display: flex; width: fit-content; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--_border); }
 .sides[hidden] { display: none; }
-.sides button { min-height: calc(var(--_ctl-h) - 2px); padding: 2px calc(var(--_ctl-px) + 2px); border-color: transparent; color: var(--_muted); }
+.sides button { padding: 2px calc(var(--_ctl-px) + 2px); border-color: transparent; color: var(--_muted); }
 .sides button:hover:not(:disabled) { border-color: transparent; background: none; color: var(--_fg); }
 .sides button[aria-pressed='true'], .sides button[aria-pressed='true']:hover:not(:disabled) { background-color: var(--_tint); border-color: var(--_hover); color: var(--_muted); }
 .tour { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
