@@ -1618,6 +1618,13 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .card :is(p, ul):last-child { margin-bottom: 0; }
 .card ul { list-style: none; padding: 0; }
 .card li + li { margin-top: 8px; }
+.card .shared { margin: 0 0 10px; color: var(--_muted); }
+.card .entries li { margin: 0; padding: 10px 0; border-top: 1px solid var(--_border); overflow-wrap: anywhere; }
+.card .entries li:last-child { padding-bottom: 0; }
+.card .phead + .entries { margin-top: 6px; }
+.entries .who { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 2px; font-weight: 600; }
+.entries .who .dchip { flex: none; margin: 0; }
+.entries .muted { margin-top: 2px; }
 /* Every tab's list lies in the same cell, so the card is as tall as the longest and stays put from tab to tab. */
 .lists { display: grid; }
 .lists > ul { grid-area: 1 / 1; min-width: 0; }
@@ -1794,7 +1801,7 @@ button:disabled { opacity: .4; cursor: default; }
 .dchip.removed { color: var(--_del); background: color-mix(in srgb, var(--_del) 14%, var(--_surface)); }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0 0 8px; }
 .facts dt { color: var(--_muted); } .facts dd { margin: 0; overflow-wrap: anywhere; }
-.facts del { color: var(--_del); } .facts ins { color: var(--_add); text-decoration: none; }
+:is(.facts, .shared, .entries) del { color: var(--_del); } :is(.facts, .shared, .entries) ins { color: var(--_add); text-decoration: none; }
 /* A map with changes (.changes) is about the changes, so the toolbar leaves out its fixed title and description: a
    tab per way of showing changes takes their place, beside the toggles and the picker. Under the line (.bar::after)
    is what belongs to the open tab: the two sides, or the walkthrough's text and steps, which are the same as in a
@@ -4084,7 +4091,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   }
   factRows(what) {
     const rows = what.filter((w) => w.field !== 'steps')
-    return rows.length ? `<dl class="facts">${rows.map((w) => `<dt>${esc(w.field)}</dt><dd>${w.before ? `<del>${esc(w.before)}</del>` : ''}${w.before && w.after ? ' → ' : ''}${w.after ? `<ins>${esc(w.after)}</ins>` : ''}</dd>`).join('')}</dl>` : ''
+    return rows.length ? `<dl class="facts">${rows.map((w) => `<dt>${esc(w.field)}</dt><dd>${changeText(w)}</dd>`).join('')}</dl>` : ''
   }
   kindLabel(n) {
     if (n.meta.kind === 'domain') return 'domain'
@@ -4269,25 +4276,37 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     }).filter((l) => l.href)
   }
 
-  // An arrow's connections. One that stands for several links (both ways, or a frame's parts) lists them
-  // under a heading each.
+  // An arrow's connections, one entry each: who to whom, what for, over which protocol. What they all share,
+  // a protocol or what happened to them, is said once under the title instead.
   edgeCard(t) {
     const { N } = this.m
-    const proto = protocolLabel(t.links.flatMap((l) => l.edges))
-    const parts = [`<div class="phead"><h3>${esc(this.strandName(t))}${proto ? `<span class="chip">${esc(proto)}</span>` : ''}</h3><button type="button" class="close" data-act="close" aria-label="Close">${CROSS}</button></div>`]
-    for (const l of t.links) {
-      if (t.links.length > 1 || t.outer) parts.push(`<h4>${esc(N.get(l.a).name)} → ${esc(N.get(l.b).name)}</h4>`)
-      parts.push(`<ul>`)
-      for (const e of l.edges.slice(0, 20)) {
-        const inner = e.src !== l.a || e.dst !== l.b ? `<span class="muted">${esc(N.get(e.src).name)} → ${esc(N.get(e.dst).name)}</span><br>` : ''
-        const c = this.marked() && this.marks.edges.get(e.id)
-        const chip = c && c.status ? `<span class="dchip ${c.status}">${c.status}</span>` : ''
-        const was = c ? this.factRows(c.what) : ''
-        parts.push(`<li>${chip}${inner}${esc(e.desc || 'No description')}${was}</li>`)
+    const all = t.links.flatMap((l) => l.edges)
+    const ends = (e) => `${N.get(e.src).name} → ${N.get(e.dst).name}`
+    const title = this.strandName(t)
+    const items = all.map((e) => {
+      const c = (this.marked() && this.marks.edges.get(e.id)) || {}
+      const what = c.what || []
+      // A fact that changed shows its old value in its usual place.
+      const fact = (field, now) => {
+        const w = what.find((x) => x.field === field)
+        return w ? changeText(w) : esc(now)
       }
-      if (l.edges.length > 20) parts.push(`<li class="muted">${l.edges.length - 20} more</li>`)
-      parts.push(`</ul>`)
+      return { who: fact('ends', ends(e)), moved: what.some((w) => w.field === 'ends'), proto: fact('protocol', protocolLabel([e])), chip: c.status ? `<span class="dchip ${c.status}">${c.status}</span>` : '', desc: esc(e.desc || 'No description') }
+    })
+    const shared = (k) => (items.every((i) => i[k] === items[0][k]) ? items[0][k] : '')
+    const proto = shared('proto')
+    const chip = shared('chip')
+    // The names are only repeated where they say more than the title, or have a mark to carry.
+    const named = all.some((e) => ends(e) !== title) || items.some((i) => i.moved || (i.chip && !chip))
+    const parts = [`<div class="phead"><h3>${esc(title)}</h3><button type="button" class="close" data-act="close" aria-label="Close">${CROSS}</button></div>`]
+    if (proto || chip) parts.push(`<p class="shared">${chip}${proto}</p>`)
+    parts.push(`<ul class="entries">`)
+    for (const i of items.slice(0, 20)) {
+      const who = named ? `<div class="who"><span>${i.who}</span>${chip ? '' : i.chip}</div>` : ''
+      parts.push(`<li>${who}${i.desc}${!proto && i.proto ? `<div class="muted">${i.proto}</div>` : ''}</li>`)
     }
+    if (items.length > 20) parts.push(`<li class="muted">${items.length - 20} more</li>`)
+    parts.push(`</ul>`)
     return parts.join('')
   }
 
@@ -4519,6 +4538,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     tip.style.left = `${Math.round(best.x)}px`
     tip.style.top = `${Math.round(best.y)}px`
   }
+}
+
+// A fact's old value and its new one, or the only one there is.
+function changeText(w) {
+  return `${w.before ? `<del>${esc(w.before)}</del>` : ''}${w.before && w.after ? ' → ' : ''}${w.after ? `<ins>${esc(w.after)}</ins>` : ''}`
 }
 
 function protocolLabel(es) {
