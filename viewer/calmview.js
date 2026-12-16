@@ -1554,7 +1554,10 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 :host(:not(.narrow)) .body { --_lift: 12px; }
 :host(.compact.seq) .body { --_lift: 0px; } /* the step buttons are in between */
 :is(.panel, .resize) { margin-top: calc(-1 * var(--_lift, 0px)); }
-.panel { contain: inline-size; --_pwd: 320px; --_pin-top: calc(var(--calmview-sticky-top, 0px) + 8px); flex: 0 0 var(--_pw, var(--_pwd)); max-width: min(var(--_pw, var(--_pwd)), 60%, var(--_pfit, 100%)); min-width: 260px; align-self: stretch; border-left: 1px solid var(--_border); background: var(--_surface); font-size: 13px; }
+.panel { contain: inline-size; --_pwd: 320px; --_pin-top: calc(var(--calmview-sticky-top, 0px) + 8px); flex: 0 0 var(--_pw, var(--_pwd)); max-width: min(var(--_pw, var(--_pwd)), 60%, var(--_pfit, 100%)); min-width: 260px; align-self: stretch; border-left: 1px solid var(--_border); background: var(--_surface); font-size: calc(13px + var(--_up, 0px)); }
+/* The panel's text grows along with the toolbar's. The details card shares these styles, but keeps its own size. */
+.panel { --_up: 1px; }
+:host(.roomy) .panel { --_up: 2px; }
 .panel.steps { --_pwd: 400px; }
 :host(.long) .panel { --_pin-top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) - var(--_lift, 0px) + 8px); }
 :host(.long) .panel.steps { --_pin-top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) - var(--_lift, 0px)); }
@@ -1581,23 +1584,23 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 :host(.narrow) .panel .pin { position: static; max-height: none; overflow: visible; padding-left: 0; padding-right: 0; }
 :host(.narrow) .body { flex-direction: column; }
 :host(.narrow) .panel { flex-basis: auto; max-width: none; min-width: 0; width: 100%; border-left: 0; border-top: 1px solid var(--_border); }
-:is(.panel, .card) h3 { margin: 0 0 4px; font-size: 15px; }
-:is(.panel, .card) h4 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; color: var(--_fg); }
-:is(.panel, .card) h5 { margin: 8px 0 2px; font-size: 12px; font-weight: 600; color: var(--_muted); }
+:is(.panel, .card) h3 { margin: 0 0 4px; font-size: calc(15px + var(--_up, 0px)); }
+:is(.panel, .card) h4 { margin: 14px 0 4px; font-size: calc(13px + var(--_up, 0px)); font-weight: 600; color: var(--_fg); }
+:is(.panel, .card) h5 { margin: 8px 0 2px; font-size: calc(12px + var(--_up, 0px)); font-weight: 600; color: var(--_muted); }
 :is(.panel, .card) p { margin: 0 0 8px; }
 :is(.panel, .card) :is(ul, ol) { margin: 0; padding-left: 18px; }
 :is(.panel, .card) li { margin: 2px 0; }
-:is(.panel, .card) p code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--_grey); border-radius: 4px; padding: 0 3px; }
+:is(.panel, .card) p code { font: calc(12px + var(--_up, 0px)) ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--_grey); border-radius: 4px; padding: 0 3px; }
 .msg { border-top: 1px solid var(--_border); margin-top: 12px; }
 .msg h4 { margin-top: 10px; }
 .msg-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .msg-meta .chip { margin: 0; }
-.msg-meta a { color: var(--_accent); font-size: 12.5px; }
-.code { margin: 6px 0 0; padding: 8px 10px; background: var(--_grey); border-radius: 6px; overflow-x: auto; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--_fg); }
+.msg-meta a { color: var(--_accent); font-size: calc(12.5px + var(--_up, 0px)); }
+.code { margin: 6px 0 0; padding: 8px 10px; background: var(--_grey); border-radius: 6px; overflow-x: auto; font: calc(11.5px + var(--_up, 0px))/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--_fg); }
 .code .jk { color: var(--_accent); }
 .code .js { color: color-mix(in srgb, var(--_fg) 70%, #16a34a); }
 .code .jl { color: color-mix(in srgb, var(--_fg) 60%, #c2410c); }
-.chip { display: inline-block; font-size: 11.5px; background: var(--_grey); border-radius: 999px; padding: 1px 8px; color: var(--_muted); margin: 0 4px 6px 0; }
+.chip { display: inline-block; font-size: calc(11.5px + var(--_up, 0px)); background: var(--_grey); border-radius: 999px; padding: 1px 8px; color: var(--_muted); margin: 0 4px 6px 0; }
 .muted { color: var(--_muted); }
 .phead { position: sticky; top: -12px; z-index: 2; display: flex; align-items: flex-start; gap: 8px; margin: -12px -16px 4px; padding: 12px 16px 4px; background: var(--_surface); }
 :host(.narrow) .panel .phead { position: static; margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }
@@ -1799,7 +1802,7 @@ button:disabled { opacity: .4; cursor: default; }
 .seq-msg.c-removed .chg-row, .seq-msg.c-removed .plate { fill: color-mix(in srgb, var(--_del) 9%, var(--_surface)); }
 .seq-msg.c-added .line { stroke: var(--_add); opacity: 1; } .seq-msg.c-removed .line { stroke: var(--_del); stroke-dasharray: 4 4; opacity: .8; }
 .seq-msg.c-removed .seq-label { text-decoration: line-through; }
-.dchip { display: inline-block; font-size: 11px; font-weight: 600; border-radius: 999px; padding: 0 8px; margin: 0 6px 0 0; color: var(--_muted); background: var(--_grey); }
+.dchip { display: inline-block; font-size: calc(11px + var(--_up, 0px)); font-weight: 600; border-radius: 999px; padding: 0 8px; margin: 0 6px 0 0; color: var(--_muted); background: var(--_grey); }
 .dchip.added { color: var(--_add); background: color-mix(in srgb, var(--_add) 14%, var(--_surface)); }
 .dchip.changed { color: var(--_chg); background: color-mix(in srgb, var(--_chg) 14%, var(--_surface)); }
 .dchip.removed { color: var(--_del); background: color-mix(in srgb, var(--_del) 14%, var(--_surface)); }
@@ -1849,7 +1852,7 @@ button:disabled { opacity: .4; cursor: default; }
 .tour-text p { margin: 4px 0; font-size: 14px; line-height: 1.5; }
 /* Its first sentence is the title, as in the list of changes. */
 .tour-text b { display: block; font-size: 16px; line-height: 22px; font-weight: 600; } .tour-text b + span { display: block; margin-top: 4px; color: var(--_muted); }
-.links { display: flex; flex-wrap: wrap; gap: 2px 10px; } .links { font-size: 12.5px; margin: 2px 0 0; } .tour-text .links { margin: 8px 0 0; gap: 4px 12px; }
+.links { display: flex; flex-wrap: wrap; gap: 2px 10px; } .links { font-size: calc(12.5px + var(--_up, 0px)); margin: 2px 0 0; } .tour-text .links { margin: 8px 0 0; gap: 4px 12px; }
 /* The list of changes: rows with a line between them, each led by its first sentence. The button covers its whole
    row, under the links, so the row is one target. */
 .panel.list .pin { height: var(--_list-h, auto); }
@@ -1858,7 +1861,7 @@ button:disabled { opacity: .4; cursor: default; }
 .panel .stops li { position: relative; margin: 0 -16px; padding: 14px 16px; border-top: 1px solid var(--_border); }
 .panel .stops li:has(button:hover) { background: var(--_grey); } .panel .stops li:has(button[aria-pressed='true']) { background: var(--_tint); }
 :host(.narrow) .panel .stops li { margin: 0; padding-left: 0; padding-right: 0; }
-.stops button { display: block; width: 100%; border: 0; border-radius: 0; padding: 0; background: none; text-align: left; font-size: 13px; line-height: 1.5; }
+.stops button { display: block; width: 100%; border: 0; border-radius: 0; padding: 0; background: none; text-align: left; font-size: calc(13px + var(--_up, 0px)); line-height: 1.5; }
 .stops button::after { content: ''; position: absolute; inset: 0; }
 .stops button:focus-visible { outline: none; } .stops button:focus-visible::after { outline: 2px solid var(--_accent); outline-offset: -2px; }
 .stops b { display: block; font-weight: 600; } .stops b + span { display: block; margin-top: 4px; color: var(--_muted); }
