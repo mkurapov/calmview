@@ -5,7 +5,7 @@ import { CalmviewMap, parseModel } from '../viewer/calmview.js'
 import { themeToCss } from '../scripts/lib/theme.mjs'
 
 // A viewer with no page around it: only what the method under test reads.
-const viewer = (parts) => Object.assign(Object.create(CalmviewMap.prototype), { update() {}, cmp: null, $: {}, shadowRoot: { contains: () => true } }, parts)
+const viewer = (parts) => Object.assign(Object.create(CalmviewMap.prototype), { update() {}, cmp: null, $: {}, shadowRoot: { contains: () => true }, hasAttribute: () => false, getAttribute: () => null }, parts)
 
 test('a flow opened from the list of changes closes on the first Escape', () => {
   const v = viewer({ s: { flow: null, step: 3, node: null, edge: null, spot: 2 } })

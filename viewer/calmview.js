@@ -11,7 +11,20 @@
 // above 1, the toolbar's controls are a little larger in a wide viewer too),
 // step-width="<px>" (the narrowest a flow step's text wraps to in the sequence view; default 270),
 // pin-steps (in a flow, pin the toolbar, lifeline heads and the phase scrolled into at the top and scroll
-// each step up to just under them; on a phone, of the toolbar only its Back / Next row pins; meant for a page that is the map, so off by default).
+// each step up to just under them; on a phone, of the toolbar only its Back / Next row pins; meant for a page that is the map, so off by default),
+// open-sources (the host opens source files itself, see calmview-source: list them even when the model names no repository),
+// reveal="<label>" (a link with this label in the details of a part, connection or step, which fires calmview-reveal).
+//
+// For a host that does more than show the map, such as an editor:
+//   el.state             the view on screen as the calmview-* part of a deep link; set it to go back to that view
+//   el.swap(model)       a new version of the same model, keeping the view where its ids still exist
+//   el.select(id, step)  shows a node, interface, relationship or flow (at a sequence number); false when the view has none
+//   calmview-state       the view changed: { state, audience, audienceName, selection: { id, step } | null }
+//   calmview-source      a source or definition link was clicked: { id, path, href, old }. Cancel it to open the file
+//                        yourself. href is empty without a repository; old: the file is from before the changes shown
+//   calmview-model       a link to another model file was clicked: { id, path }. Cancelable too
+//   calmview-reveal      a reveal link was clicked: { id, step }
+// Ids and steps are the ones in the model file, also in an audience view that merges or renumbers them.
 // Styling: CSS custom properties --calmview-font, --calmview-fg, --calmview-muted, --calmview-bg, --calmview-surface,
 // --calmview-border, --calmview-edge, --calmview-accent, --calmview-sticky-top (with pin-steps:
 // where the pinned toolbar and heads stop, below a host page's own sticky header);
@@ -20,6 +33,9 @@
 const BROKER_RE = /kafka|nats|mqtt|rabbit|amqp|pub\/?sub|sqs|sns|eventbridge|kinesis|event ?hub|service ?bus/i
 const INFRA_TYPES = new Set(['database', 'network', 'data-asset'])
 const CATEGORY = 'category:' // id prefix of the viewer's category groups
+// What something an audience view made or renumbered was in the model file: ids, or a sequence number. A symbol,
+// so a published view (JSON) doesn't carry what it hides.
+const FROM = Symbol('from')
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -80,6 +96,7 @@ function parseModel(doc, opts = {}) {
     if (!id) return
     N.set(id, {
       id,
+      from: n[FROM] || [id],
       i,
       raw: n,
       type: n['node-type'] || 'service',
@@ -112,13 +129,13 @@ function parseModel(doc, opts = {}) {
       const d = t.connects.destination && t.connects.destination.node
       if (!N.has(s) || !N.has(d)) continue
       const detail = rm['protocol-detail'] || ''
-      edges.push({ id, relId: id, src: s, dst: d, kind: 'connects', desc: r.description || '', protocol: r.protocol || '', detail })
+      edges.push({ id, relId: id, from: r[FROM] || [id], src: s, dst: d, kind: 'connects', desc: r.description || '', protocol: r.protocol || '', detail })
       if (r.protocol === 'AMQP' || BROKER_RE.test(detail)) brokers.add(d)
     } else if (t.interacts) {
       const a = t.interacts.actor
       for (const n of t.interacts.nodes || []) {
         if (N.has(a) && N.has(n)) {
-          edges.push({ id: `${id}::${n}`, relId: id, src: a, dst: n, kind: 'interacts', desc: r.description || '', protocol: '', detail: '' })
+          edges.push({ id: `${id}::${n}`, relId: id, from: [id], src: a, dst: n, kind: 'interacts', desc: r.description || '', protocol: '', detail: '' })
         }
       }
     }
@@ -187,7 +204,7 @@ function parseModel(doc, opts = {}) {
       // A step names a relationship; an interacts relationship becomes one edge per node, so take its first.
       .map((t) => {
         const e = edges.find((x) => x.relId === t['relationship-unique-id'])
-        return e && { rel: e.id, desc: t.description || '', reverse: t.direction === 'destination-to-source', seq: t['sequence-number'], detail: typeof metaOf(t).detail === 'string' ? metaOf(t).detail.trim() : '', messages: messagesOf(t), change: metaOf(t).change || '', pair: metaOf(t).pair }
+        return e && { rel: e.id, desc: t.description || '', reverse: t.direction === 'destination-to-source', seq: t['sequence-number'], at: t[FROM] ?? t['sequence-number'], detail: typeof metaOf(t).detail === 'string' ? metaOf(t).detail.trim() : '', messages: messagesOf(t), change: metaOf(t).change || '', pair: metaOf(t).pair }
       })
       .filter(Boolean)
     // Depth: a step with metadata.depth 2 or more is how the step before it at a lower depth happens.
@@ -325,7 +342,8 @@ function applyView(doc, view) {
         'node-type': 'service',
         name: internal.name || `${ancName} internals`,
         description: internal.description || `The internal components of ${ancName}, combined in this view.`,
-        metadata: { 'view-internal': true, 'hidden-components': s.members.length }
+        metadata: { 'view-internal': true, 'hidden-components': s.members.length },
+        [FROM]: s.members
       }))
     }
   }
@@ -378,7 +396,8 @@ function applyView(doc, view) {
         description: '',
         protocol: r.protocol,
         'relationship-type': { connects: { source: { node: a }, destination: { node: b } } },
-        _descs: []
+        _descs: [],
+        [FROM]: []
       }
       if (a === src) out['relationship-type'].connects.source = { ...t.connects.source }
       if (b === dst) out['relationship-type'].connects.destination = { ...t.connects.destination }
@@ -386,6 +405,7 @@ function applyView(doc, view) {
       relationships.push(out)
     }
     const out = merged.get(key)
+    out[FROM].push(id)
     if (r.description && !out._descs.includes(r.description)) out._descs.push(r.description)
     out._protocols.add(r.protocol || '')
     alias.set(id, out['unique-id'])
@@ -417,7 +437,7 @@ function applyView(doc, view) {
         if (more.length) last.metadata = { ...metaOf(last), messages: [...messagesOf(last), ...more] }
         continue
       }
-      ts.push({ ...tr, 'relationship-unique-id': rel, 'sequence-number': ts.length + 1 })
+      ts.push({ ...tr, 'relationship-unique-id': rel, 'sequence-number': ts.length + 1, [FROM]: tr['sequence-number'] })
     }
     if (!ts.length) continue
     const fm = metaOf(f)
@@ -1614,6 +1634,7 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .entries .who { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 2px; font-weight: 600; }
 .entries .who .dchip { flex: none; margin: 0; }
 .entries .muted { margin-top: 2px; }
+.reveal { margin: 10px 0 0; } .entries .reveal { margin-top: 4px; }
 /* Every tab's list lies in the same cell, so the card is as tall as the longest and stays put from tab to tab. */
 .lists { display: grid; }
 .lists > ul { grid-area: 1 / 1; min-width: 0; }
@@ -2055,7 +2076,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.dataset.theme = dark ? 'dark' : 'light'
   }
 
-  async load() {
+  // `keep` is the view to come back to: { state, edge }, from swap().
+  async load(keep) {
     // A later load (a quick second swap) wins over one still fetching.
     const token = (this._loadId = (this._loadId || 0) + 1)
     let doc = this._model
@@ -2077,20 +2099,33 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.doc = doc
     this.views = viewsOf(doc)
     const fixed = this.getAttribute('audience')
-    const fromHash = this.hasAttribute('deep-links') ? new URLSearchParams(location.hash.slice(1)).get('calmview-audience') : null
+    const asked = this.askedAudience(new URLSearchParams(keep ? keep.state : this.hasAttribute('deep-links') ? location.hash.slice(1) : ''))
     const dflt = this.views.find((v) => v.default) || this.views[0]
     const known = (id) => id && this.views.some((v) => v['unique-id'] === id)
-    const pick = known(fixed) ? fixed : known(fromHash) ? fromHash : dflt ? dflt['unique-id'] : null
+    const pick = known(fixed) ? fixed : asked !== undefined ? asked : dflt ? dflt['unique-id'] : null
     // A picker only when there is a choice; audience="…" pins one view for a page written for that reader.
-    const hasFull = this.views.some((v) => !Array.isArray(v.keep))
+    const hasFull = this.hasFullView()
     this.$.aud.innerHTML =
       this.views.map((v) => `<option value="${esc(v['unique-id'])}">${esc(v.name || v['unique-id'])}</option>`).join('') +
       (hasFull ? '' : `<option value="">All details</option>`)
     this.$.aud.hidden = !this.views.length || known(fixed)
     this.setAudience(pick)
     if (this.cmp && this.s.diff === 'tour') this.startTour() // pinned with diff="tour"
-    this.readHash()
+    if (keep) {
+      this.readState(new URLSearchParams(keep.state))
+      this.s.edge = keep.edge
+    } else this.readHash()
     this.update(false)
+  }
+
+  hasFullView() {
+    return this.views.some((v) => !Array.isArray(v.keep))
+  }
+  // The audience a link asks for: a view's id, null for All details, or undefined when it names none there is.
+  askedAudience(p) {
+    const id = p.get('calmview-audience')
+    if (id === '') return this.views.length && !this.hasFullView() ? null : undefined
+    return this.views.some((v) => v['unique-id'] === id) ? id : undefined
   }
 
   setAudience(id) {
@@ -2427,13 +2462,90 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (id && this.m.N.has(id)) for (const p of this.m.path(id).slice(0, -1)) this.s.open.add(p)
   }
 
-  // ---- URL hash state
+  // ---- the view as a string, for the URL hash and for hosts
+  get state() {
+    return this.m ? this.stateParams().toString() : ''
+  }
+  set state(v) {
+    if (!this.m) return
+    this.readState(new URLSearchParams(v))
+    this.update(false)
+  }
+  swap(model) {
+    const keep = this.m ? { state: this.state, edge: this.s.edge } : undefined
+    this._model = model
+    return this.load(keep)
+  }
+  // What is selected, as the model file names it.
+  get selection() {
+    const s = this.s
+    if (s.flow) {
+      const f = this.curFlow()
+      const st = f && f.steps[s.step]
+      return { id: s.flow, ...(st ? { step: st.at } : {}) }
+    }
+    const n = s.node && this.m.N.get(s.node)
+    if (n) return n.from ? { id: n.from[0] } : null
+    const t = s.edge && this.view && this.view.strands && this.view.strands.find((x) => x.key === s.edge)
+    return t ? { id: t.links[0].edges[0].from[0] } : null
+  }
+  select(id, step) {
+    const { m, s } = this
+    if (!m) return false
+    s.spot = null
+    if (m.flows.some((f) => f.id === id)) {
+      if (s.flow !== id) this.openFlow(id)
+      this.pickModel()
+      const full = this.fullFlow()
+      const st = step != null && full.steps.find((x) => x.at === step)
+      if (st) this.showStep(full, st)
+      this.update()
+      return true
+    }
+    const has = (x) => x.from && x.from.includes(id)
+    const group = (m.rels.get(id) || {})['relationship-type']
+    const held = group && (group['composed-of'] || group['deployed-in'])
+    const n = m.N.get(held ? held.container : id) || [...m.N.values()].find((x) => has(x) || x.interfaces.some((i) => i['unique-id'] === id))
+    const e = !n && m.edges.find(has)
+    if (!n && !e) return false
+    const ids = n ? [n.id] : [e.src, e.dst]
+    Object.assign(s, { flow: null, node: n || e.src === e.dst ? ids[0] : null, edge: null })
+    for (const x of ids) {
+      this.reveal(x)
+      if (m.path(x).some((p) => !this.shown(p))) s.infra = true
+    }
+    this.update()
+    if (!s.node) {
+      // Which arrow stands for it is only known once the map is drawn.
+      const t = this.view.strands.find((x) => x.links.some((l) => l.edges.includes(e)))
+      if (!t) return false
+      s.edge = t.key
+      this.update()
+    }
+    return true
+  }
+  // Tells the host the view changed, once per change.
+  tellState() {
+    const selection = this.selection
+    const key = JSON.stringify([this.state, this.s.edge, selection])
+    if (key === this._told) return
+    this._told = key
+    const view = this.views.find((v) => v['unique-id'] === this.s.audience)
+    this.ask('state', { state: this.state, audience: this.s.audience, audienceName: view ? view.name || view['unique-id'] : this.views.length ? 'All details' : '', selection })
+  }
+  // Fires calmview-<name>; false when the host cancelled it.
+  ask(name, detail) {
+    return this.dispatchEvent(new CustomEvent(`calmview-${name}`, { bubbles: true, composed: true, cancelable: true, detail }))
+  }
+
   readHash() {
     if (!this.hasAttribute('deep-links') || !this.m) return false
-    const p = new URLSearchParams(location.hash.slice(1))
+    return this.readState(new URLSearchParams(location.hash.slice(1)))
+  }
+  readState(p) {
     if (![...p.keys()].some((k) => k.startsWith('calmview-'))) return false
-    const aud = p.get('calmview-audience') || null
-    if (!this.getAttribute('audience') && aud !== this.s.audience && this.views.some((v) => v['unique-id'] === aud)) this.setAudience(aud)
+    const aud = this.askedAudience(p)
+    if (!this.getAttribute('audience') && aud !== undefined && aud !== this.s.audience) this.setAudience(aud)
     const id = (k) => {
       const v = p.get(k)
       return v && this.m.N.has(v) ? v : null
@@ -2484,7 +2596,15 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.s.unfold.set(full.id, set)
     const st = full.steps.find((x) => x.num === stepParam) || full.steps.find((x) => x.depth === 1 && x.num === String(this.s.step + 1))
     if (!st) return void (this.s.step = 0)
-    if (!this.s.allSteps) for (let q = st.parent; q >= 0; q = full.steps[q].parent) set.add(full.steps[q].num)
+    this.showStep(full, st)
+  }
+  // Goes to a step, unfolding the ones above it.
+  showStep(full, st) {
+    if (full.deep && !this.s.allSteps) {
+      const set = this.s.unfold.get(full.id) || new Set()
+      for (let q = st.parent; q >= 0; q = full.steps[q].parent) set.add(full.steps[q].num)
+      this.s.unfold.set(full.id, set)
+    }
     this.goStep(st.fi)
   }
   writeHash() {
@@ -2493,8 +2613,18 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // as they were; only rewrite the calmview-* keys the map owns.
     const own = /^calmview-(audience|view|node|flow|step|unfold|expand|open|squash|diff|at|stop)(=|$)/
     const keep = location.hash.slice(1).split('&').filter((part) => part && !own.test(part))
+    const h = [...keep, this.stateParams().toString()].filter(Boolean).join('&')
+    const url = location.pathname + location.search + (h ? '#' + h : '')
+    // Some hosts (sandboxed frames, data: URLs) refuse URL changes; the map still works, without deep links.
+    if (url !== location.pathname + location.search + location.hash)
+      try {
+        history.replaceState(history.state, '', url)
+      } catch {}
+  }
+  stateParams() {
     const p = new URLSearchParams()
-    if (this.s.audience && !this.getAttribute('audience')) p.set('calmview-audience', this.s.audience)
+    // Empty for All details, where another view is the one it opens with.
+    if (this.views.length && !this.getAttribute('audience')) p.set('calmview-audience', this.s.audience || '')
     if (this.s.node) p.set('calmview-node', this.s.node)
     if (this.cmp) {
       if (this.s.diff !== this._firstDiff && !this.hasAttribute('diff')) p.set('calmview-diff', this.s.diff)
@@ -2516,13 +2646,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (!same && !(this.cmp && this.s.diff === 'tour')) p.set('calmview-open', [...this.s.open].join(','))
     const sq = [...this.s.squash.on, ...[...this.s.squash.off].map((x) => '-' + x)]
     if (sq.length) p.set('calmview-squash', sq.join(','))
-    const h = [...keep, p.toString()].filter(Boolean).join('&')
-    const url = location.pathname + location.search + (h ? '#' + h : '')
-    // Some hosts (sandboxed frames, data: URLs) refuse URL changes; the map still works, without deep links.
-    if (url !== location.pathname + location.search + location.hash)
-      try {
-        history.replaceState(history.state, '', url)
-      } catch {}
+    return p
   }
 
   // Opens a flow at its first step, or with none goes back to the map.
@@ -3286,6 +3410,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const at = this.shadowRoot.activeElement
     if (hadFocus && !(at && at.getClientRects().length)) this.focus({ preventScroll: true })
     if (write) this.writeHash()
+    this.tellState()
   }
 
   // Sideways, brings the current step or what is selected on the map out from behind the panel, or in from
@@ -3902,12 +4027,29 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     for (const msg of st.messages) {
       const href = this.docHref(msg.doc)
       parts.push(`<section class="sect msg"><h4>${esc(msg.name)}</h4>`)
-      if (msg.format || href) parts.push(`<p class="msg-meta">${msg.format ? `<span class="chip">${esc(msg.format)}</span>` : ''}${href ? `<a href="${esc(href)}" target="_blank" rel="noopener">Definition</a>` : ''}</p>`)
+      if (msg.format || href != null) parts.push(`<p class="msg-meta">${msg.format ? `<span class="chip">${esc(msg.format)}</span>` : ''}${href != null ? this.sourceLink(flow.id, msg.doc, href, 'Definition') : ''}</p>`)
       if (msg.description) parts.push(`<p>${esc(msg.description)}</p>`)
       if (msg.example !== undefined) parts.push(`<pre class="code"><code>${codeBlock(msg.example)}</code></pre>`)
       parts.push(`</section>`)
     }
+    if (this.hasAttribute('reveal')) parts.push(`<section class="sect">${this.revealLink(flow.id, st.at)}</section>`)
     return parts.join('')
+  }
+
+  // ---- links a host can take over (see onHostLink)
+  sourceLink(id, path, href, text, old) {
+    return `<a href="${esc(href || '#')}"${href ? ' target="_blank" rel="noopener"' : ''} data-ask="source" data-id="${esc(id)}" data-path="${esc(path)}"${old ? ' data-old' : ''}>${esc(text)}</a>`
+  }
+  revealLink(id, step) {
+    const label = this.getAttribute('reveal')
+    return label ? `<a href="#" data-ask="reveal" data-id="${esc(id)}"${step != null ? ` data-step="${esc(step)}"` : ''}>${esc(label)}</a>` : ''
+  }
+  onHostLink(a, e) {
+    const { ask, id, path, step } = a.dataset
+    const href = a.getAttribute('href')
+    const plain = href === '#' ? '' : href
+    const detail = ask === 'reveal' ? { id, ...(step ? { step: Number(step) } : {}) } : ask === 'model' ? { id, path } : { id, path, href: plain, old: 'old' in a.dataset }
+    if (!this.ask(ask, detail) || !plain) e.preventDefault()
   }
 
   // The side panel's width: dragged by its edge, or by the arrow keys when the edge has focus, between
@@ -3975,7 +4117,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (!doc) return null
     if (/^https?:\/\//.test(doc)) return doc
     const repo = repoUrl(this.m.meta)
-    if (!repo) return null
+    if (!repo) return this.hasAttribute('open-sources') ? '' : null
     const [path, anchor] = doc.replace(/^\.\//, '').split('#')
     const ref = this.m.meta['generated-from'] || 'HEAD'
     return `${repo}/blob/${encodeURIComponent(ref)}/${path.split('/').map(encodeURIComponent).join('/')}${anchor ? '#' + anchor : ''}`
@@ -4180,7 +4322,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     }
     if (n.desc) parts.push(`<p>${esc(n.desc)}</p>`)
     const detailed = n.details['detailed-architecture']
-    if (detailed) parts.push(`<p><a href="${esc(detailed)}">Open its architecture</a></p>`)
+    if (detailed) parts.push(`<p><a href="${esc(detailed)}"${/^[a-z][a-z0-9+.-]*:/i.test(detailed) ? '' : ` data-ask="model" data-id="${esc(n.id)}" data-path="${esc(detailed)}"`}>Open its architecture</a></p>`)
     const ifaces = n.interfaces.map((i) => {
       return `<li>${esc(ifaceText(i))}${i.description ? ` <span class="muted">${esc(i.description)}</span>` : ''}</li>`
     })
@@ -4192,15 +4334,16 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const seen = (e) => !this.cmp || !this.edgeGone(e)
     const callers = edges.filter((e) => e.dst === n.id && seen(e)).map((e) => link(e, e.src))
     const calls = edges.filter((e) => e.src === n.id && seen(e)).map((e) => link(e, e.dst))
-    const sources = this.sourceLinks(n).map((l) => `<li><a href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.text)}</a></li>`)
+    const sources = this.sourceLinks(n).map((l) => `<li>${this.sourceLink(n.id, l.text, l.href, l.text, l.old)}</li>`)
     parts.push(this.tabs([['Called by', callers], ['Calls', calls], ['Interfaces', ifaces], ['Source', sources]]))
+    if (n.from && this.hasAttribute('reveal')) parts.push(`<p class="reveal">${this.revealLink(n.from[0])}</p>`)
     return parts.join('')
   }
 
   sourceLinks(n) {
     const sources = Array.isArray(n.meta.sources) ? n.meta.sources : []
     const repo = repoUrl(this.m.meta)
-    if (!repo) return []
+    if (!repo && !this.hasAttribute('open-sources')) return []
     // The files of a part that is gone are only there at the old commit.
     const old = this.cmp && (this.marks.nodes.get(n.id) || {}).side === 'then' && this.file.from && this.file.from.commit
     const ref = old || this.m.meta['generated-from'] || 'HEAD'
@@ -4208,8 +4351,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const clean = String(src).replace(/^\.\//, '')
       const head = clean.split(/[*?[]/)[0]
       const dir = (head === clean ? clean : head.slice(0, head.lastIndexOf('/') + 1)).replace(/\/$/, '')
-      const href = `${repo}/tree/${encodeURIComponent(ref)}/${dir.split('/').map(encodeURIComponent).join('/')}`
-      return { text: clean, href }
+      const href = repo && `${repo}/tree/${encodeURIComponent(ref)}/${dir.split('/').map(encodeURIComponent).join('/')}`
+      return { text: clean, href, old: !!old }
     })
   }
 
@@ -4228,7 +4371,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         const w = what.find((x) => x.field === field)
         return w ? changeText(w) : esc(now)
       }
-      return { who: fact('ends', ends(e)), moved: what.some((w) => w.field === 'ends'), proto: fact('protocol', protocolLabel([e])), chip: c.status ? statusChip(c.status) : '', desc: esc(e.desc || 'No description') }
+      return { who: fact('ends', ends(e)), moved: what.some((w) => w.field === 'ends'), proto: fact('protocol', protocolLabel([e])), chip: c.status ? statusChip(c.status) : '', desc: esc(e.desc || 'No description'), reveal: this.revealLink(e.from[0]) }
     })
     const shared = (k) => (items.every((i) => i[k] === items[0][k]) ? items[0][k] : '')
     const proto = shared('proto')
@@ -4240,7 +4383,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     parts.push(`<ul class="entries">`)
     for (const i of items.slice(0, 20)) {
       const who = named ? `<div class="who"><span>${i.who}</span>${chip ? '' : i.chip}</div>` : ''
-      parts.push(`<li>${who}${i.desc}${!proto && i.proto ? `<div class="muted">${i.proto}</div>` : ''}</li>`)
+      parts.push(`<li>${who}${i.desc}${!proto && i.proto ? `<div class="muted">${i.proto}</div>` : ''}${i.reveal && `<div class="reveal">${i.reveal}</div>`}</li>`)
     }
     if (items.length > 20) parts.push(`<li class="muted">${items.length - 20} more</li>`)
     parts.push(`</ul>`)
@@ -4314,6 +4457,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   }
 
   onPanelClick(e) {
+    const a = e.target.closest('a[data-ask]')
+    if (a && a.dataset.ask) return this.onHostLink(a, e)
     const t = e.target.closest('[data-act]')
     if (!t) return
     e.preventDefault()
