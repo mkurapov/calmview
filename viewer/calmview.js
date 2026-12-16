@@ -1499,7 +1499,7 @@ a { color: var(--_accent); }
 :host(.long) .pphase.on { display: block; position: absolute; left: 0; right: 0; top: 0; padding: 4px 12px 6px; background: var(--_pin-bg); color: var(--_fg); font-size: var(--_pp-fs, 15px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 :host(.long) .pphase.current { color: var(--_accent); }
 svg { display: block; margin: 0 auto; overflow: visible; }
-/* The side panel (a node, a connection, a proposal's summary, a flow step's details): docked along the
+/* The side panel (a proposal's summary, a flow step's details): docked along the
    diagram's right edge, as tall as the diagram, with a hairline between them. Dragging that edge resizes
    it (--_pw, one width for every panel, kept between visits) up to 60% of the width; until then each kind
    has its own width (--_pwd), wider for a step's code. Its content (.pin) sticks to the top of the window
@@ -1532,16 +1532,16 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .body.entering .panel { position: relative; z-index: 5; }
 :host(.more) .body.entering .resize::before { opacity: 0; }
 .panel.leaving { position: absolute; top: 0; bottom: 0; right: 0; z-index: 5; max-width: none; pointer-events: none; }
-:host(.narrow) .pin { position: static; max-height: none; overflow: visible; padding-left: 0; padding-right: 0; }
+:host(.narrow) .panel .pin { position: static; max-height: none; overflow: visible; padding-left: 0; padding-right: 0; }
 :host(.narrow) .body { flex-direction: column; }
 :host(.narrow) .panel { flex-basis: auto; max-width: none; min-width: 0; width: 100%; border-left: 0; border-top: 1px solid var(--_border); }
-.panel h3 { margin: 0 0 4px; font-size: 15px; }
-.panel h4 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; color: var(--_fg); }
-.panel h5 { margin: 8px 0 2px; font-size: 12px; font-weight: 600; color: var(--_muted); }
-.panel p { margin: 0 0 8px; }
-.panel ul, .panel ol { margin: 0; padding-left: 18px; }
-.panel li { margin: 2px 0; }
-.panel p code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--_grey); border-radius: 4px; padding: 0 3px; }
+:is(.panel, .card) h3 { margin: 0 0 4px; font-size: 15px; }
+:is(.panel, .card) h4 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; color: var(--_fg); }
+:is(.panel, .card) h5 { margin: 8px 0 2px; font-size: 12px; font-weight: 600; color: var(--_muted); }
+:is(.panel, .card) p { margin: 0 0 8px; }
+:is(.panel, .card) :is(ul, ol) { margin: 0; padding-left: 18px; }
+:is(.panel, .card) li { margin: 2px 0; }
+:is(.panel, .card) p code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--_grey); border-radius: 4px; padding: 0 3px; }
 .msg { border-top: 1px solid var(--_border); margin-top: 12px; }
 .msg h4 { margin-top: 10px; }
 .msg-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
@@ -1554,7 +1554,7 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .chip { display: inline-block; font-size: 11.5px; background: var(--_grey); border-radius: 999px; padding: 1px 8px; color: var(--_muted); margin: 0 4px 6px 0; }
 .muted { color: var(--_muted); }
 .phead { position: sticky; top: -12px; z-index: 1; display: flex; align-items: flex-start; gap: 8px; margin: -12px -16px 4px; padding: 12px 16px 4px; background: var(--_surface); }
-:host(.narrow) .phead { position: static; margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }
+:host(.narrow) .panel .phead { position: static; margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }
 /* A docked step's details start at the panel's very top, level with the lifeline heads beside them. */
 :host(:not(.narrow)) .steps .pin { padding-top: 0; }
 :host(:not(.narrow)) .steps .phead { top: 0; margin-top: 0; padding: 4px 16px 8px; align-items: center; }
@@ -1562,8 +1562,30 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .phead h3 { flex: 1 1 auto; min-width: 0; line-height: 22px; } /* whole pixels, so the cross beside it is sharp */
 .phead h3 .chip { display: block; width: fit-content; margin: 4px 0 0; font-weight: 400; }
 .close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -8px -4px 0; border: 0; border-radius: 10px; padding: 0; background: none; color: var(--_muted); }
-:host(.narrow) .close { margin-right: 0; }
+:host(.narrow) .panel .close { margin-right: 0; }
 .close:hover { background: var(--_grey); color: var(--_fg); }
+/* On the map, the details of a box or an arrow float beside it in a card, on the toolbar's own surface.
+   The tick on its edge points at what it describes. */
+.body { position: relative; }
+.card { position: absolute; z-index: 3; scroll-margin: 8px; width: 340px; max-width: calc(100% - 8px); border: 1px solid var(--_border); border-radius: 14px; background: var(--_card); box-shadow: var(--_raise); font-size: 13px; }
+.card .pin { position: relative; top: auto; scroll-padding-top: calc(var(--_head, 38px) + 40px); max-height: min(400px, calc(100vh - 32px)); padding: 12px 16px 14px; border-radius: 13px; background: var(--_card); }
+.card .phead { position: sticky; margin: -12px -16px 0; padding: 12px 16px 4px; background: var(--_card); }
+.card .phead h3 .chip { display: inline-block; margin: 0 0 0 8px; vertical-align: 1px; }
+.card .close { margin-right: -8px; }
+.card :is(p, ul):last-child { margin-bottom: 0; }
+.card ul { list-style: none; padding: 0; }
+.card li + li { margin-top: 8px; }
+/* Every tab's list lies in the same cell, so the card is as tall as the longest and stays put from tab to tab. */
+.lists { display: grid; }
+.lists > ul { grid-area: 1 / 1; min-width: 0; }
+.lists > ul:not(.on) { visibility: hidden; max-height: 400px; overflow: hidden; } /* no taller than the card gets, so a short list doesn't scroll on into nothing */
+.card a { overflow-wrap: anywhere; }
+.tick { position: absolute; width: 11px; height: 11px; border: 1px solid var(--_border); background: var(--_card); transform: rotate(45deg); }
+.tabs { position: sticky; top: calc(var(--_head, 38px) - 12px); z-index: 1; display: flex; flex-wrap: wrap; gap: 0 16px; margin: 8px -16px 12px; padding: 0 16px; border-bottom: 1px solid var(--_border); background: var(--_card); } /* scrolled, they pin right under the title (--_head is its height) */
+.tabs button { padding: 4px 0 7px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--_muted); font-size: 12.5px; white-space: nowrap; }
+.tabs button:hover { color: var(--_fg); }
+.tabs button[aria-selected='true'] { border-bottom-color: var(--_accent); color: var(--_fg); }
+.tabs .n { margin-left: 5px; color: var(--_muted); font-variant-numeric: tabular-nums; }
 .tip { white-space: pre-line; position: fixed; inset: auto; left: 0; top: 0; margin: 0; border: 0; overflow: visible; pointer-events: none; z-index: 2147483647; max-width: 280px; background: var(--_fg); color: var(--_surface); font-size: 12.5px; padding: 6px 8px; border-radius: 6px; opacity: 0; transition: opacity .12s; }
 .tip.on { opacity: 1; }
 .empty { color: var(--_muted); padding: 24px 0; }
@@ -1805,10 +1827,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         </div>
         <div class="resize" role="separator" aria-orientation="vertical" aria-label="Resize details panel" title="Drag to resize, double-click to reset" tabindex="0" hidden></div>
         <aside class="panel" part="panel" hidden></aside>
+        <aside class="card" part="card" aria-label="Details" hidden></aside>
       </div>
       <div class="tail" aria-hidden="true"></div>`
     const $ = (q) => this.shadowRoot.querySelector(q)
-    this.$ = { bar: $('.bar'), title: $('.title'), seqnav: $('.seqnav'), pick: $('.pick'), start: $('.start'), flows: $('.flows'), flowctl: $('.flow'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), tail: $('.tail'), resize: $('.resize'), tip: $('.tip'), toggles: $('.toggles'), body: $('.body') }
+    this.$ = { bar: $('.bar'), title: $('.title'), seqnav: $('.seqnav'), pick: $('.pick'), start: $('.start'), flows: $('.flows'), flowctl: $('.flow'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), card: $('.card'), tail: $('.tail'), resize: $('.resize'), tip: $('.tip'), toggles: $('.toggles'), body: $('.body') }
 
     // Each on its own, since on a phone the step buttons sit outside the toolbar.
     for (const el of [this.$.seqnav, this.$.pick]) el.addEventListener('click', (e) => this.onGo(e))
@@ -1856,6 +1879,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.stage.addEventListener('scroll', () => {
       this.$.heads.scrollLeft = this.$.stage.scrollLeft
       this.markMore()
+      this.placeCard(true)
       this.pinPhase()
     }, { passive: true })
     // The pinned phase follows whatever scrolls the page: the window or a box around the map.
@@ -1878,6 +1902,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.svg.addEventListener('pointermove', (e) => this.moveTip(e))
     this.$.svg.addEventListener('pointerout', () => this.hideTip())
     this.$.panel.addEventListener('click', (e) => this.onPanelClick(e))
+    this.$.card.addEventListener('click', (e) => this.onCardClick(e))
     this.initResize()
     this.addEventListener('keydown', (e) => this.onKey(e))
 
@@ -3033,6 +3058,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       }
     }
     this.showSelection()
+    this.renderCard(view, write)
     this.glide(before)
     if (before) this.openPanel(wasDocked)
     // Leaving a flow scrolled down: its toolbar was pinned, so bring the map's to the same place.
@@ -3446,7 +3472,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     else this.$.panel.style.removeProperty('--_pfit')
     // The diagram is sized and centred in the width it has with no panel open, so opening or closing one
     // changes neither its size nor its place: the panel covers its right side (see showSelection). Except on
-    // a proposal's map with Details on, where a panel is always open, its summary with nothing selected:
+    // a proposal's map with Details on, where a panel is always open with its summary:
     // there the diagram is sized beside the panel, so that the whole map shows.
     const docked = this.docked()
     const stage = this.$.stage
@@ -3462,6 +3488,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     for (const el of [this.$.svg, this.$.hsvg]) el.style.margin = `0 0 0 ${left}px`
     this.classList.toggle('xscroll', docked && left + Number(w) > beside)
     this.markMore()
+    this.placeCard()
     const head = this._dims.head || 0
     if (!head) {
       this.$.heads.hidden = true
@@ -3562,19 +3589,14 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     let html = ''
     if (seq) {
       if (this.s.stepDetails && flow && this.fullFlow().steps.some(hasDetails)) html = this.stepPanel(flow)
-    } else if (this.s.node && this.m.N.has(this.s.node)) html = this.nodePanel(this.m.N.get(this.s.node))
-    else {
-      const t = this.s.edge && view.strands && view.strands.find((x) => x.key === this.s.edge)
-      if (t) html = this.edgePanel(t)
-      else if (this._diff && this.s.details) html = this.proposalPanel()
-    }
+    } else if (this._diff && this.s.details) html = this.proposalPanel()
     if (!html && same && this.docked()) return this.closePanel()
     if (!html && this._leaving && same) return
     this.endSlide()
     p.hidden = this.$.resize.hidden = !html
     p.parentElement.classList.toggle('docked', !!html)
     p.innerHTML = html && `<div class="pin">${html}</div>`
-    // A new step starts at the top of its details; a node or connection keeps where it was scrolled.
+    // A new step starts at the top of its details.
     if (html && seq) p.firstElementChild.scrollTop = 0
   }
 
@@ -3717,7 +3739,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return `${repo}/blob/${encodeURIComponent(ref)}/${path.split('/').map(encodeURIComponent).join('/')}${anchor ? '#' + anchor : ''}`
   }
 
-  // With nothing selected, a proposal shows what it is: the idea, one sentence per bullet, its
+  // On the map, a proposal shows what it is: the idea, one sentence per bullet, its
   // trade-offs and the flows it touches. The map's diff marks already show what it changes.
   proposalPanel() {
     const P = this.proposal || {}
@@ -3774,7 +3796,131 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return n.meta.kind || n.type
   }
 
-  nodePanel(n) {
+  // What is selected on the map, in a card beside it. Redrawn only when it says something else, so it keeps
+  // its tab and where it was scrolled; it fades in for a new selection and out when nothing is selected.
+  renderCard(view, write) {
+    const { card } = this.$
+    const s = this.s
+    const edge = !s.flow && !s.node && s.edge && view.strands && view.strands.find((x) => x.key === s.edge)
+    const key = s.flow ? null : s.node && this.m.N.has(s.node) ? `node ${s.node}` : edge ? `edge ${s.edge}` : null
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!key) {
+      const shown = this._cardKey
+      this._cardKey = this._cardHtml = null
+      if (!shown) return
+      if (card.contains(this.shadowRoot.activeElement)) this.shadowRoot.activeElement.blur()
+      const gone = () => {
+        card.hidden = true
+        card.innerHTML = ''
+        this.$.body.style.minHeight = ''
+      }
+      if (s.flow || still) return gone()
+      card.inert = true
+      this._fade = card.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'ease-out', fill: 'forwards' })
+      this._fade.onfinish = gone
+      return
+    }
+    const fresh = key !== this._cardKey
+    if (fresh) {
+      if (this._fade) this._fade.onfinish = null
+      if (this._fade) this._fade.cancel()
+      this._fade = null
+      this._tab = 0
+      this._cardKey = key
+      card.inert = false
+    }
+    const html = s.node ? this.nodeCard(this.m.N.get(s.node)) : this.edgeCard(edge)
+    if (html !== this._cardHtml) {
+      this._cardHtml = html
+      card.innerHTML = `<div class="tick"></div><div class="pin">${html}</div>`
+    }
+    card.hidden = false
+    this.placeCard()
+    // Where no side had room for it in the window, as on a phone, the page scrolls just enough to show it.
+    if (fresh && write) card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: still ? 'auto' : 'smooth' })
+    if (fresh && !still) this._fade = card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' })
+  }
+
+  // Puts the card on the side of the selection where it covers the least: the selection itself above all,
+  // then the boxes it is connected to, then the others, and never out of the window if it can be helped.
+  // `keep` holds the side it is on, for when only its height or the sideways scroll changed.
+  placeCard(keep) {
+    const { card, svg, stage, body } = this.$
+    if (!this._cardKey || card.hidden || !this.view || this.view.kind === 'seq') return
+    const s = this.s
+    const q = globalThis.CSS.escape
+    const el = svg.querySelector(s.node ? `.node[data-id="${q(s.node)}"] .shape, .frame[data-id="${q(s.node)}"] rect` : `.edge[data-edge="${q(s.edge)}"] .hit`)
+    card.style.visibility = el ? '' : 'hidden' // selected, but not on screen: in a closed container, say
+    if (!el) return
+    const o = body.getBoundingClientRect()
+    const st = stage.getBoundingClientRect()
+    // Where things come to rest, whatever a glide under way makes of them.
+    const dx = st.left + parseFloat(svg.style.marginLeft || 0) - stage.scrollLeft - svg.getBoundingClientRect().left - o.left
+    const rel = (r) => ({ x: r.left + dx, y: r.top - o.top, w: r.width, h: r.height })
+    let a = rel(el.getBoundingClientRect())
+    if (!s.node) {
+      const p = el.getPointAtLength(el.getTotalLength() / 2).matrixTransform(el.getScreenCTM())
+      a = { x: p.x + dx - 4, y: p.y - o.top - 4, w: 8, h: 8 }
+    }
+    const W = card.offsetWidth
+    const H = card.offsetHeight
+    card.style.setProperty('--_head', `${card.querySelector('.phead').offsetHeight}px`)
+    const GAP = 12
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi))
+    const maxX = st.right - o.left - W - 4
+    // The part of the map in the window, below a pinned toolbar.
+    const top = Math.max(0, -o.top + 8)
+    const bottom = Math.max(top + H, (window.innerHeight || 800) - o.top - 8)
+    const x = clamp(a.x + a.w / 2 - W / 2, 4, maxX)
+    const y = clamp(a.y + a.h / 2 - Math.min(H / 2, 90), top, bottom - H)
+    const at = { right: [a.x + a.w + GAP, y], left: [a.x - W - GAP, y], below: [x, a.y + a.h + GAP], above: [x, a.y - H - GAP] }
+    if (!keep || !this._side) {
+      const ends = s.node ? [s.node] : this.view.strands.filter((t) => t.key === s.edge).flatMap((t) => t.links.flatMap((l) => [l.a, l.b]))
+      const near = new Set(this.view.links.flatMap((l) => (ends.includes(l.a) || ends.includes(l.b) ? [l.a, l.b] : [])))
+      const over = (cx, cy, b) => Math.max(0, Math.min(cx + W, b.x + b.w) - Math.max(cx, b.x)) * Math.max(0, Math.min(cy + H, b.y + b.h) - Math.max(cy, b.y))
+      const boxes = [...svg.querySelectorAll('.node')].filter((e) => e.dataset.id !== s.node).map((e) => [rel(e.querySelector('.shape').getBoundingClientRect()), ends.includes(e.dataset.id) ? 12 : near.has(e.dataset.id) ? 4 : 1])
+      const cost = ([cx, cy]) => {
+        const put = clamp(cx, 4, maxX)
+        const out = Math.max(0, top - cy) + Math.max(0, cy + H - bottom)
+        return over(put, cy, a) * 400 + out * W * 4 + (cy < 0 ? 1e7 : 0) + boxes.reduce((n, [b, k]) => n + k * over(put, cy, b), 0)
+      }
+      this._side = Object.keys(at).reduce((m, k) => (cost(at[k]) < cost(at[m]) ? k : m))
+    }
+    const side = this._side
+    const px = Math.round(clamp(at[side][0], 4, maxX))
+    const py = Math.round(Math.max(0, at[side][1]))
+    card.style.left = `${px}px`
+    card.style.top = `${py}px`
+    // Room for a card that runs past the end of the map.
+    body.style.minHeight = py + H + 8 > stage.offsetHeight ? `${py + H + 8}px` : ''
+    const tick = card.querySelector('.tick').style
+    const along = side === 'left' || side === 'right'
+    tick.left = `${side === 'right' ? -7 : side === 'left' ? W - 6 : clamp(a.x + a.w / 2 - px - 6, 14, W - 27)}px`
+    tick.top = `${along ? clamp(a.y + a.h / 2 - py - 6, 14, H - 27) : side === 'below' ? -7 : H - 6}px`
+  }
+
+  onCardClick(e) {
+    const b = e.target.closest('[data-tab]')
+    if (!b) return this.onPanelClick(e)
+    this._tab = Number(b.dataset.tab)
+    const was = this.$.card.querySelector('.pin').scrollTop
+    this.renderCard(this.view)
+    // Scrolled past the description, the new list starts right under the pinned tabs.
+    const pin = this.$.card.querySelector('.pin')
+    const head = pin.querySelector('.phead').offsetHeight
+    pin.scrollTop = Math.min(was, Math.max(0, pin.querySelector('.tabs').offsetTop - head))
+    this.$.card.querySelector(`[data-tab="${this._tab}"]`)?.focus({ preventScroll: true })
+  }
+
+  // Lists of [name, items] as tabs, one visible at a time.
+  tabs(lists) {
+    const shown = lists.filter((l) => l[1].length)
+    if (!shown.length) return ''
+    const on = Math.min(this._tab || 0, shown.length - 1)
+    return `<div class="tabs" role="tablist">${shown.map(([name], i) => `<button type="button" role="tab" data-tab="${i}" aria-selected="${i === on}">${esc(name)}<span class="n">${shown[i][1].length}</span></button>`).join('')}</div><div class="lists">${shown.map(([, items], i) => `<ul role="tabpanel"${i === on ? ' class="on"' : ''}>${items.join('')}</ul>`).join('')}</div>`
+  }
+
+  nodeCard(n) {
     const { N, edges } = this.m
     const parts = [`<div class="phead"><h3>${esc(n.name)}<span class="chip">${esc(this.kindLabel(n))}</span></h3><button type="button" class="close" data-act="close" aria-label="Close">${CROSS}</button></div>`]
     if (this.diff) parts.push(this.diffNote(n))
@@ -3790,30 +3936,21 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       return parts.join('')
     }
     if (n.desc) parts.push(`<p>${esc(n.desc)}</p>`)
-    if (n.interfaces.length) {
-      parts.push(`<h4>Interfaces</h4><ul>`)
-      for (const i of n.interfaces) {
-        const bits = [i.port && `port ${i.port}`, i.host, i.url].filter(Boolean).join(', ')
-        parts.push(`<li>${esc(bits || i['unique-id'])}${i.description ? ` <span class="muted">${esc(i.description)}</span>` : ''}</li>`)
-      }
-      parts.push(`</ul>`)
-    }
-    const mine = edges.filter((e) => e.src === n.id || e.dst === n.id)
-    if (mine.length) {
-      parts.push(`<h4>Connections</h4><ul>`)
-      for (const e of mine.slice(0, 16)) {
-        const out = e.src === n.id
-        const other = N.get(out ? e.dst : e.src)
-        const proto = protocolLabel([e])
-        parts.push(`<li>${out ? '→' : '←'} <a href="#" data-act="select" data-id="${esc(other.id)}">${esc(other.name)}</a>${proto ? ` <span class="muted">${esc(proto)}</span>` : ''}${e.desc ? `<br><span class="muted">${esc(e.desc)}</span>` : ''}</li>`)
-      }
-      if (mine.length > 16) parts.push(`<li class="muted">${mine.length - 16} more</li>`)
-      parts.push(`</ul>`)
-    }
-    const links = this.sourceLinks(n)
-    if (links.length) parts.push(`<h4>Source</h4><ul>${links.map((l) => `<li><a href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.text)}</a></li>`).join('')}</ul>`)
     const detailed = n.details['detailed-architecture']
-    if (detailed) parts.push(`<h4>More detail</h4><p><a href="${esc(detailed)}">Open its architecture</a></p>`)
+    if (detailed) parts.push(`<p><a href="${esc(detailed)}">Open its architecture</a></p>`)
+    const ifaces = n.interfaces.map((i) => {
+      const bits = [i.port && `port ${i.port}`, i.host, i.url].filter(Boolean).join(', ')
+      return `<li>${esc(bits || i['unique-id'])}${i.description ? ` <span class="muted">${esc(i.description)}</span>` : ''}</li>`
+    })
+    const link = (e, id) => {
+      const proto = protocolLabel([e])
+      const st = this.diff && this.diff.rels.get(e.relId)
+      return `<li>${st && st !== 'same' ? `<span class="dchip ${st}">${st}</span>` : ''}<a href="#" data-act="select" data-id="${esc(id)}">${esc(N.get(id).name)}</a>${proto ? ` <span class="muted">${esc(proto)}</span>` : ''}${e.desc ? `<br><span class="muted">${esc(e.desc)}</span>` : ''}</li>`
+    }
+    const callers = edges.filter((e) => e.dst === n.id).map((e) => link(e, e.src))
+    const calls = edges.filter((e) => e.src === n.id).map((e) => link(e, e.dst))
+    const sources = this.sourceLinks(n).map((l) => `<li><a href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.text)}</a></li>`)
+    parts.push(this.tabs([['Called by', callers], ['Calls', calls], ['Interfaces', ifaces], ['Source', sources]]))
     return parts.join('')
   }
 
@@ -3832,7 +3969,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
   // An arrow's connections. One that stands for several links (both ways, or a frame's parts) lists them
   // under a heading each.
-  edgePanel(t) {
+  edgeCard(t) {
     const { N } = this.m
     const proto = protocolLabel(t.links.flatMap((l) => l.edges))
     const parts = [`<div class="phead"><h3>${esc(this.strandName(t))}${proto ? `<span class="chip">${esc(proto)}</span>` : ''}</h3><button type="button" class="close" data-act="close" aria-label="Close">${CROSS}</button></div>`]
