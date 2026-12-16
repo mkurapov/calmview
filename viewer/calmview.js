@@ -1503,6 +1503,10 @@ a { color: var(--_accent); }
 .toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .toggles[hidden] { display: none; }
 .toggles button { padding: 2px var(--_ctl-px); }
+/* Both labels share one cell, so the button keeps its width when it switches between them. */
+.collapse:not([hidden]) { display: inline-grid; place-items: center; align-content: center; }
+.collapse span { grid-area: 1 / 1; }
+.collapse.open span:last-child, .collapse:not(.open) span:first-child { visibility: hidden; }
 .toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { background-color: var(--_tint); border-color: var(--_hover); }
 .toggles button[aria-pressed='true']:hover:not(:disabled) { background-color: var(--_tint-under); }
 .context { flex: 1 1 20rem; min-width: 0; min-height: var(--_about-h, 0px); max-width: 100ch; margin: 0; color: var(--_muted); font-size: var(--_about-fs); line-height: var(--_about-lh); } /* wide enough for the longest (see firstSentence) to take two lines where there is room */
@@ -1908,10 +1912,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
             <select class="aud" part="audience-select" aria-label="Audience" title="Who this view is for" hidden></select>
             <div class="sides flowsides" role="group" aria-label="Point in time" hidden></div>
             <div class="toggles" part="toggles" role="group" aria-label="Show on the diagram">
-              <button type="button" class="collapse" title="Squash every band into one lifeline and fold every step" hidden>Collapse all</button>
+              <button type="button" class="collapse" hidden><span>Collapse all</span><span>Expand all</span></button>
               <button type="button" data-t="changes" aria-pressed="true" title="Mark what was added, changed and removed" hidden>Changes</button>
               <button type="button" data-t="details" aria-pressed="true" title="Show the details side panel" hidden>Details</button>
-              <button type="button" data-t="allSteps" aria-pressed="false" title="Unfold every step, implementation included" hidden>All steps</button>
               <button type="button" data-t="infra" aria-pressed="false" title="Show databases and message brokers">Infrastructure</button>
               <button type="button" data-t="protocols" aria-pressed="false" title="Show protocols on connections and flow steps">Protocols</button>
             </div>
@@ -1939,12 +1942,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const b = e.target.closest('button[data-t]')
       if (!b) return
       const t = this.toggleKey(b)
-      const fi = t === 'allSteps' ? this.curFi() : null
       this.s[t] = !this.s[t]
-      if (t === 'allSteps') this.goStep(fi)
       this.update()
     })
-    this.$.collapse.addEventListener('click', () => this.collapseAll())
+    this.$.collapse.addEventListener('click', () => this.toggleAll())
     this.$.aud.addEventListener('change', () => {
       // Stay in the open flow when the new view has it too. Views drop, merge and renumber steps,
       // so start it again from the first step.
@@ -2933,7 +2934,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const full = this.fullFlow()
     if (!full || !full.steps[fi]) return
     const cur = this.curFi()
-    // Folding one step with All steps on: every other step stays unfolded.
+    // Folding one step after Expand all: every other step stays unfolded.
     if (this.s.allSteps) {
       this.s.allSteps = false
       this.s.unfold.set(full.id, new Set(full.steps.filter((x) => x.kids).map((x) => x.num)))
@@ -2972,19 +2973,22 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const stops = this.flowHops(flow).flatMap((h) => [h.from, h.to])
     return [...new Set(stops.flatMap((id) => this.m.path(id).slice(0, -1)))].filter((id) => !this.m.N.get(id).meta['category-group'])
   }
-  // Squashes every band of the open flow and folds all its steps. The current step stays, or moves
-  // up to the step it was folded into.
-  collapseAll() {
+  // With anything open, squashes every band of the open flow and folds all its steps; with nothing
+  // open, opens them all. The current step stays, or moves up to the step it was folded into.
+  toggleAll() {
     const full = this.fullFlow()
     if (!full) return
     const cur = this.curFi()
-    for (const id of this.flowBands(full)) this.setSquash(full, id, true)
-    this.s.allSteps = false
+    const collapse = this.seqOpen(this.view)
+    for (const id of this.flowBands(full)) this.setSquash(full, id, collapse)
+    this.s.allSteps = !collapse && full.deep
     this.s.unfold.delete(full.id)
     this.goStep(cur)
     this.update()
-    // The button is now disabled, and would swallow the arrow keys if it kept the focus.
-    this.focus({ preventScroll: true })
+  }
+  // Whether a sequence view has a band or a step that can still be collapsed.
+  seqOpen(view) {
+    return view.frames.length > 0 || view.rows.some((r) => r.fold && r.fold.open)
   }
 
   flowHops(flow) {
@@ -3307,11 +3311,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const det = this.$.toggles.querySelector('button[data-t="details"]')
     det.hidden = flow ? !full.steps.some(hasDetails) : !this.listsChanges()
     this.$.toggles.querySelector('button[data-t="changes"]').hidden = !this.cmp || (this.s.diff !== 'all' && !flow)
-    this.$.toggles.querySelector('button[data-t="allSteps"]').hidden = !(flow && flow.deep)
-    // Collapse all only shows for a flow with bands or deeper steps. With nothing left open it is
-    // disabled rather than hidden, so the toolbar doesn't shift.
+    // Collapse all only shows for a flow with bands or deeper steps. With nothing left open it
+    // turns into Expand all.
     this.$.collapse.hidden = !(flow && (flow.deep || this.flowBands(full).length))
-    this.$.collapse.disabled = !(seq && (view.frames.length || view.rows.some((r) => r.fold && r.fold.open)))
+    const open = seq && this.seqOpen(view)
+    this.$.collapse.classList.toggle('open', open)
+    this.$.collapse.title = open ? 'Squash every band into one lifeline and fold every step' : 'Open every band and unfold every step'
     det.title = flow ? "Show the current step's details in a side panel: what it sends" : 'Show the side panel that lists what changed'
     if (seq) this.renderSeq(view, flow)
     else this.renderSvg(view)
