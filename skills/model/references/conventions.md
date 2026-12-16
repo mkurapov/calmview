@@ -44,7 +44,49 @@ Never rename an existing id unless the thing it names was renamed in code.
 | `category` | no | On a top-level external: what kind of provider it is, as the reader would name the group (`Payment providers`, `XRP Ledger`). Externals sharing a category draw as one box (see "External categories") |
 | `provisioning` | no | `not-in-repo`: the node is seen only in local dev config (e.g. a compose `postgres`) and production provides it elsewhere (`deployment-sources.md`) |
 
-Relationships may carry `metadata.protocol-detail` (see `protocol-mapping.md`). Flows may carry `metadata.audience`, `metadata.continues`, `metadata.phases` (`[{ "from": <sequence-number>, "name": "…" }]`, in order, each running until the next) and `metadata.squash` (container ids the sequence view draws as one lifeline when the flow opens). A flow step (transition) may carry `metadata.depth` (2 or more for a step that is how the step before it at a lower depth happens: implementation most readers skip; the depth-1 steps must read as the whole story), `metadata.detail` (the longer account its short `description` leaves out) and `metadata.messages` (`[{ "name", "format", "description", "doc", "example" }]`, only `name` required): what it sends, shown beside the sequence view.
+Relationships may carry `metadata.protocol-detail` (see `protocol-mapping.md`).
+
+## Flow metadata
+
+On the flow:
+
+```json
+"metadata": {
+  "phases": [{ "from": 1, "name": "Quote" }, { "from": 6, "name": "Authorize" }],
+  "squash": ["payments"]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `audience` | As on a node |
+| `continues` | `<scope>/<flow-id>`: the flow in another scope that picks up after the last step |
+| `phases` | Named stretches, in order, each running from step `from` until the next one starts. Steps before the first belong to none. Names are unique |
+| `squash` | Ids of containers the sequence view draws as one lifeline when the flow opens. Steps between two of a container's parts become calls to itself |
+
+On a step (transition):
+
+```json
+"metadata": {
+  "depth": 2,
+  "detail": "Checks the mandate's signature against the key in `cnf`.",
+  "messages": [{
+    "name": "Payment Mandate (closed)",
+    "format": "SD-JWT VC",
+    "description": "…",
+    "doc": "docs/ap2/payment_mandate.md#examples",
+    "example": { "payment_id": "<payment id>" }
+  }]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `depth` | 1 when absent. 2 or more for a step that is how the nearest step before it at a lower depth happens: implementation most readers skip. The depth-1 steps must read as the whole story. A flow starts at depth 1, and depth goes up one level at a time. Give a step children only when it is a real call that they carry out |
+| `detail` | The longer account the short `description` leaves out. Plain text: a blank line starts a paragraph, backticks mark code. Write it when the label would run past about 12 words; leave it out when the label says it all |
+| `messages` | What the step sends; only `name` is required. `format` is a short label (a media type, a token format). `doc` is where it is defined: a repo path with an optional `#anchor`, or a URL. `example` is a JSON value or a string, taken from the source, with placeholders marked (`"<payment id>"`). Never invent a field |
+
+CALM 1.3 accepts `metadata` on a transition: `calm validate --strict` passes with it.
 
 ## External categories
 

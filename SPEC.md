@@ -23,7 +23,7 @@ Decisions behind this spec, with the reasoning, are recorded in [docs/decisions]
 
 The model is the intermediate representation between the repo and the page, written in FINOS CALM ([0001](docs/decisions/0001-calm-as-intermediate-representation.md)). Diffs compare it by stable id, a script renders it, and incremental runs edit only the nodes whose sources changed.
 
-CALM leaves three gaps that the rest of this spec fills: flows have no branching or message detail (see Linking flows), there are no views (see Audience views), and models know it less well than C4 or Mermaid (hence the validator and reference notes).
+CALM leaves three gaps that the rest of this spec fills: flows have no branching or message detail (see Flows), there are no views (see Audience views), and models know it less well than C4 or Mermaid (hence the validator and reference notes).
 
 ## Pipeline and packaging
 
@@ -93,30 +93,30 @@ These go in `metadata` so the file stays schema-valid:
 
 - **Stable ids.** Derived from the code (package or service name plus role), never from order or wording. Incremental runs and comparing models by id (what changed since, reconcile) depend on this more than on anything else.
 - **Source paths.** Each node lists the paths it owns (`metadata.sources: ["packages/backend/**"]`). This powers repo links in the viewer and tells incremental runs which nodes a change touches.
-- **Flow step detail.** Each transition's `description` names the message ("POST /incoming-payments"); optional `metadata` per flow adds `actor-lane` hints and a one-line outcome.
 - **Public surface.** `metadata.public: true` marks the nodes outsiders call, usually the services with exposed ports. Audience views select on it (see Audience views).
 
 ### Flows
 
 1–5 flows per system, chosen as the paths a newcomer asks about first (make a payment, onboard a user). Each transition references an existing relationship. Response legs use `direction: destination-to-source`. Flows that cross systems live in the file of the system that starts them.
 
-#### Linking flows
+#### Keeping a long flow readable
 
-Flows can link to each other, so a long path is told as a few short flows instead of one 30-step flow, and a shared part (authorize a grant, resolve a wallet address) is written once and reused.
+A flow should read as one short story, with everything else a click away. The keys for this are in [conventions.md](skills/model/references/conventions.md), under Flow metadata.
 
-- **Continues.** A flow names the flow that picks up after its last step in `metadata.continues`. A bare id (`flow-settle-payment`) points into the same file; `<scope>/<flow-id>` points into another scope's model, as in Stitching across repos and teams.
-- **Step detail.** A step can stand for a whole other flow: "get a grant" in the payment flow expands into `flow-request-grant`. CALM transitions take no `metadata`, so these links sit on the flow, keyed by sequence number: `"metadata": { "step-flows": { "3": "flow-request-grant" } }`. The linked flow must start and end on the same two stops as the step, or the step's relationship must be on its path.
-- **Detail.** A step's label stays short, about one line of what happens ("Agent sends the closed mandates"); the longer account goes in `metadata.detail` on the transition: the checks a party makes, the keys it signs with, how the step binds to earlier ones. Plain text; a blank line starts a new paragraph and backticks mark code. Shown in the step's Details panel, under the label. Write it when the label would otherwise run past about 12 words; leave it out when the label says it all.
-- **Messages.** What a step sends: the request, response or signed document that crosses the relationship, such as a mandate, a token or a receipt. These sit on the transition itself: `"metadata": { "messages": [ { "name": "Payment Mandate (closed)", "format": "SD-JWT VC", "description": "…", "doc": "docs/ap2/payment_mandate.md#examples", "example": { … } } ] }`. Only `name` is required. `format` is a short label (a media type, a token format, "not defined by the spec"), `doc` is a repo path with an optional `#anchor`, or a URL, for where the message is defined, and `example` is a JSON value or a string, shown as written. Take examples from the code, tests, schemas or spec the model is built from, and mark placeholder values as such (`"<payment id>"`); never invent a field. CALM 1.3's transition schema doesn't forbid extra keys, and `calm validate --strict` accepts `metadata` there (checked with the AP2 example, 2026-12-14), so unlike `step-flows` these need no keying by sequence number. Views copy a step with its messages when they keep or reword it. The validator checks that each message has a name and that `format`, `description` and `doc` are strings.
-- **Phases.** Named stretches of one flow, such as "Quote", "Authorize", "Pay" in a 21-step payment: `"metadata": { "phases": [ { "from": 1, "name": "Quote" }, { "from": 6, "name": "Authorize" } ] }`. A phase starts at step `from` and runs until the next phase starts, so phases never overlap; steps before the first phase belong to none. Use them when a flow stays one story but is long enough to want chapters; when a stretch is worth reading on its own, make it a linked flow instead. A view moves `from` to the first step it keeps at or after it, and drops a phase left with no steps. The validator checks that `from` is a step of the flow, that phases are in order, and that names are unique.
-- **Depth.** Some steps are how another step happens, which most readers can skip: in "Alice pays Bob on Dassie", "Alice's app asks Rhyza for a quote" is the step, and Rhyza's Payments API, Kafka and the STREAM probe behind it are its implementation. Mark those with `"metadata": { "depth": 2 }` on the transition (a step without one is depth 1). A step belongs to the nearest step before it with a lower depth, so there are no parent ids or ranges to keep up to date; depth 3 nests under a depth-2 step the same way. Write the depth-1 steps so they read as a whole story on their own, for the reader who never opens the rest, and give a step children only when it is a real call (a relationship) that the children carry out. A stretch another flow already tells ("as in Send a remote payment") goes in as deeper steps too, short ones, rather than as text between steps: flows have no notes. The sequence view opens with only depth-1 steps and numbers children under their parent (2.1, 2.2, …), so the top-level numbers stay put. A view can cap the depth it shows (see Audience views). The validator checks that `depth` is a positive integer, that a flow starts at depth 1, and that depth goes up one level at a time.
-- **Squash.** A flow can name containers whose internals don't matter to it, drawn as one lifeline when it opens: `"metadata": { "squash": ["payments-bc"] }`. Steps between two of its parts become calls to itself, so step numbers, phases and deep links stay the same. The reader can squash or open any band in the viewer either way. The validator checks that each id is a node with parts.
-- **Related.** `metadata.related: [<flow-id>, …]` lists flows worth reading next that are not a continuation, such as the failure path of a happy-path flow.
-- **One direction.** Links are written only on the flow that points; the viewer works out backlinks. A flow can be linked from several flows.
-- **No cycles.** Following `continues` and step links from any flow never comes back to it. The validator checks this.
-- **Views.** A view that drops a flow drops the links into it; a step whose linked flow is dropped stays as a plain step.
+- **Depth.** Some steps are only how another step happens: "Alice's app asks Rhyza for a quote" is the step, and the Payments API and Kafka hops behind it are its implementation. Those are marked as deeper steps and open folded under it. The depth-1 steps must read as the whole story on their own, because many readers never open the rest. Depth follows step order, so there are no parent ids or ranges to keep up to date.
+- **Phases.** Named stretches of one flow, such as "Quote", "Authorize" and "Pay", for a flow that stays one story but is long enough to want chapters. They never overlap.
+- **Squash.** A flow can name containers whose internals don't matter to it, and each opens as one lifeline. Step numbers, phases and deep links stay the same, and the reader can open them again.
+- **Detail.** A step's label is about one line of what happens. The checks, keys and bindings behind it go in a longer account, shown on request.
+- **Messages.** A step can carry what it sends: a request, response or signed document, with its format, where it is defined and an example. Examples come from the code, tests, schemas or spec, with placeholders marked; none are invented.
 
-The extraction skill writes links only when the shared part is real in code (a shared client call, a reused handler, a test helper that several end-to-end tests call); otherwise it leaves flows unlinked.
+#### Linking flows (not built yet)
+
+Links would let a long path be told as a few short flows, and a shared part (authorize a grant, resolve a wallet address) be written once. Today the model skill writes only `continues` into another scope, and the viewer shows no links.
+
+- **Three kinds.** `continues` names the flow that picks up after the last step, in this file or another scope's. `step-flows` says that one step stands for a whole other flow, which must start and end on the step's two stops or use its relationship. `related` lists flows worth reading next, such as the failure path.
+- **One direction, no cycles.** A link is written only on the flow that points, and the viewer works out backlinks. Following `continues` and `step-flows` never leads back to the start.
+- **Only where the code shares it.** The skill links flows when the shared part is real in code, such as a reused handler or client call. Otherwise it leaves them unlinked.
+- **Views.** A view that drops a flow drops the links into it, and the step that linked to it stays as a plain step.
 
 ### Audience views
 
