@@ -1749,24 +1749,23 @@ button:disabled { opacity: .4; cursor: default; }
 .seq-msg:hover .seq-label { fill: var(--_fg); }
 /* Changes between two points in time. Each kind has its own colour and its own badge, and what is removed has
    dashed arrows, so none is told by colour alone. A changed box is a soft fill without an outline,
-   like any other box: full-strength colour is kept for hover and selection, so a map where most is new stays calm. */
+   like any other box: full-strength colour is kept for hover and selection, so a map where most is new stays calm.
+   A closed container with changes inside (.d-inside) looks like a changed box; the layer behind it says it holds parts. */
 :host { --_add: var(--calmview-added, #2c7a4b); --_chg: var(--calmview-changed, #94620a); --_del: var(--calmview-removed, #b04a3f); }
 :host([data-theme='dark']) { --_add: var(--calmview-added, #6cc08b); --_chg: var(--calmview-changed, #d9a648); --_del: var(--calmview-removed, #e58a7f); }
 .node.d-same text { fill: color-mix(in srgb, var(--_muted) 75%, var(--_surface)); }
 .node.d-same:not(.selected, .active) .shape { fill: color-mix(in srgb, var(--_grey) 60%, var(--_surface)); }
-.node.container:is(.d-same, .d-inside):not(.selected, .active, :hover) .shape { stroke-width: 1.25; }
-.node.d-same.container:not(.selected, .active, :hover) .shape { stroke: var(--_grey-under); }
-.node:is(.d-same, .d-inside) .stack { fill: color-mix(in srgb, var(--_grey-under) 55%, var(--_surface)); }
+.node.d-same.container:not(.selected, .active, :hover) .shape { stroke: var(--_grey-under); stroke-width: 1.25; }
+.node.d-same .stack { fill: color-mix(in srgb, var(--_grey-under) 55%, var(--_surface)); }
 .node.d-same:is(:hover, .selected, .active) text { fill: var(--_fg); }
 :is(.node, .dbadge, .rest, .frame):is(.d-added, .added) { --_mark: var(--_add); }
 :is(.node, .dbadge, .rest, .frame):is(.d-changed, .d-inside, .changed, .inside) { --_mark: var(--_chg); }
 :is(.node, .dbadge, .rest, .frame):is(.d-removed, .removed) { --_mark: var(--_del); }
-.node:is(.d-added, .d-changed, .d-removed) .shape { fill: color-mix(in srgb, var(--_mark) 17%, var(--_surface)); stroke: transparent; stroke-width: 1.5; }
-.node:is(.d-added, .d-changed, .d-removed) :is(.stack, .cap) { --_under: color-mix(in srgb, var(--_mark) 34%, var(--_surface)); }
-.node:is(.d-added, .d-changed, .d-removed).container .shape { stroke: color-mix(in srgb, var(--_mark) 40%, var(--_surface)); stroke-width: 1.25; }
+.node:is(.d-added, .d-changed, .d-removed, .d-inside) .shape { fill: color-mix(in srgb, var(--_mark) 17%, var(--_surface)); stroke: transparent; stroke-width: 1.5; }
+.node:is(.d-added, .d-changed, .d-removed, .d-inside) :is(.stack, .cap) { --_under: color-mix(in srgb, var(--_mark) 34%, var(--_surface)); }
+.node:is(.d-added, .d-changed, .d-removed, .d-inside).container .shape { stroke: color-mix(in srgb, var(--_mark) 40%, var(--_surface)); stroke-width: 1.25; }
 .node.d-removed .shape { fill: color-mix(in srgb, var(--_mark) 11%, var(--_surface)); }
 .node.d-removed :is(.stack, .cap) { --_under: color-mix(in srgb, var(--_mark) 24%, var(--_surface)); }
-.node.d-inside .shape { fill: color-mix(in srgb, var(--_grey) 60%, var(--_surface)); stroke: color-mix(in srgb, var(--_mark) 55%, var(--_surface)); stroke-width: 1.25; stroke-dasharray: 2 3; }
 .node:is(.d-added, .d-changed, .d-removed, .d-inside):is(:hover, .selected, .active) .shape { stroke: var(--_mark); }
 .node.d-removed text { fill: var(--_muted); }
 .node:is(.d-added, .d-changed, .d-removed, .d-inside).selected .shape { stroke-width: 2.5; }
@@ -1774,7 +1773,6 @@ button:disabled { opacity: .4; cursor: default; }
 .dbadge .disc { stroke: var(--_surface); stroke-width: 2; }
 .dbadge .glyph { fill: none; stroke: color-mix(in srgb, var(--_mark) 80%, var(--_fg)); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .dbadge .disc { fill: color-mix(in srgb, var(--_mark) 30%, var(--_surface)); }
-.dbadge.inside .disc { fill: color-mix(in srgb, var(--_mark) 60%, var(--_surface)); } /* a plain dot, so it needs more colour */
 .rest:is(.d-added, .d-changed, .d-removed) { opacity: 1; }
 .rest:is(.d-added, .d-changed, .d-removed) path { stroke: color-mix(in srgb, var(--_mark) 60%, var(--_surface)); stroke-width: 1.5; }
 .rest.d-removed path { stroke-width: 1.25; stroke-dasharray: 4 4; }
@@ -4567,8 +4565,8 @@ function badge(st, b) {
     added: `M${cx - a} ${cy}H${cx + a}M${cx} ${cy - a}V${cy + a}`,
     removed: `M${cx - a} ${cy}H${cx + a}`,
     changed: `M${cx - 3} ${cy - 1.75}H${cx + 3}M${cx - 3} ${cy + 1.75}H${cx + 3}`,
-  }[st]
-  return `<g class="dbadge ${st}" aria-hidden="true"><circle class="disc" cx="${cx}" cy="${cy}" r="${glyph ? 8 : 5}"/>${glyph ? `<path class="glyph" d="${glyph}"/>` : ''}</g>`
+  }[st === 'inside' ? 'changed' : st]
+  return `<g class="dbadge ${st}" aria-hidden="true"><circle class="disc" cx="${cx}" cy="${cy}" r="8"/><path class="glyph" d="${glyph}"/></g>`
 }
 
 // A change's text with its first sentence as the lead, and the rest under it.
