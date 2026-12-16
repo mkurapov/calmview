@@ -1748,8 +1748,8 @@ button:disabled { opacity: .4; cursor: default; }
 .seq-msg.active .seq-proto { fill: var(--_fg); stroke: var(--_tint); }
 .seq-msg.active .seq-label { fill: var(--_fg); }
 .seq-msg:hover .seq-label { fill: var(--_fg); }
-/* Changes between two points in time. Each kind has its own colour and its own badge, and what is removed is
-   struck through with dashed arrows, so none is told by colour alone. A changed box is a soft fill without an outline,
+/* Changes between two points in time. Each kind has its own colour and its own badge, and what is removed has
+   dashed arrows, so none is told by colour alone. A changed box is a soft fill without an outline,
    like any other box: full-strength colour is kept for hover and selection, so a map where most is new stays calm. */
 :host { --_add: var(--calmview-added, #2c7a4b); --_chg: var(--calmview-changed, #94620a); --_del: var(--calmview-removed, #b04a3f); }
 :host([data-theme='dark']) { --_add: var(--calmview-added, #6cc08b); --_chg: var(--calmview-changed, #d9a648); --_del: var(--calmview-removed, #e58a7f); }
@@ -1769,7 +1769,6 @@ button:disabled { opacity: .4; cursor: default; }
 .node.d-removed :is(.stack, .cap) { --_under: color-mix(in srgb, var(--_mark) 24%, var(--_surface)); }
 .node.d-inside .shape { fill: color-mix(in srgb, var(--_grey) 60%, var(--_surface)); stroke: color-mix(in srgb, var(--_mark) 55%, var(--_surface)); stroke-width: 1.25; stroke-dasharray: 2 3; }
 .node:is(.d-added, .d-changed, .d-removed, .d-inside):is(:hover, .selected, .active) .shape { stroke: var(--_mark); }
-.node.d-removed text { text-decoration: line-through; }
 .node.d-removed text { fill: var(--_muted); }
 .node:is(.d-added, .d-changed, .d-removed, .d-inside).selected .shape { stroke-width: 2.5; }
 .node.away, .frame.away { opacity: .35; }
