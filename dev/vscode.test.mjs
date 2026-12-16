@@ -1,9 +1,15 @@
 // Tests for the VS Code extension's parts that need no editor, and the viewer and validator hooks it relies on.
 // Run with: node --test dev/*.test.mjs
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { checkModel } from '../scripts/lib/check.mjs'
+import { ownersOf } from '../scripts/lib/paths.mjs'
 import { CalmviewMap, applyView, parseModel } from '../viewer/calmview.js'
+import { branchChanges } from '../vscode/lib/branch.js'
 import { anchorOf, elementAt, findElement, nodeAt, parseTree } from '../vscode/lib/json.js'
 
 const connects = (id, a, b) => ({ 'unique-id': id, description: id, protocol: 'HTTP', 'relationship-type': { connects: { source: { node: a }, destination: { node: b } } } })
@@ -87,4 +93,57 @@ test('source links are only listed without a repository when the host opens them
   const viewer = (attrs) => Object.assign(Object.create(CalmviewMap.prototype), { m, s: {}, cmp: null, hasAttribute: (a) => attrs.includes(a), getAttribute: () => null })
   assert.deepEqual(viewer([]).sourceLinks(m.N.get('api')), [])
   assert.deepEqual(viewer(['open-sources']).sourceLinks(m.N.get('api')), [{ text: 'src/api', href: '', old: false }])
+})
+
+test('a file belongs to the part that names it most closely', () => {
+  const part = (id, path, ...sources) => ({ id, path, sources })
+  const parts = [
+    part('app', ['app'], 'packages/**', 'compose.yaml'),
+    part('api', ['app', 'api'], 'packages/api/**'),
+    part('rest', ['app', 'api', 'rest'], 'packages/api/src/rest/**'),
+    part('db', ['app', 'db'], 'packages/api/migrations', 'compose.yaml'),
+    part('queue', ['app', 'queue'], './compose.yaml'),
+  ]
+  const own = (f) => ownersOf(parts, f).map((p) => p.id)
+  assert.deepEqual(own('packages/api/src/rest/a.ts'), ['rest'])
+  assert.deepEqual(own('packages/api/src/b.ts'), ['api'])
+  assert.deepEqual(own('packages/api/migrations/1.sql'), ['db'])
+  assert.deepEqual(own('packages/other/c.ts'), ['app'])
+  assert.deepEqual(own('compose.yaml'), ['db', 'queue']) // both name it; the container around them steps back
+  assert.deepEqual(own('README.md'), [])
+})
+
+test('a branch changes what differs from where it left main, committed or not', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'calmview-branch-'))
+  const git = (...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { stdio: 'pipe' })
+  const write = (f, text = f) => writeFileSync(join(root, f), text)
+  git('init', '-q', '-b', 'main')
+  mkdirSync(join(root, 'src'))
+  for (const f of ['src/kept', 'src/gone', 'src/edited', 'src/on-main']) write(f)
+  git('add', '.')
+  git('commit', '-qm', 'one')
+  git('switch', '-qc', 'work')
+  write('src/committed é')
+  unlinkSync(join(root, 'src/gone'))
+  git('add', '-A')
+  git('commit', '-qm', 'two')
+  git('switch', '-q', 'main')
+  write('src/on-main', 'later')
+  git('commit', '-qam', 'three')
+  git('switch', '-q', 'work')
+  write('src/edited', 'now')
+  write('src/new')
+  const { base, files } = await branchChanges(root)
+  assert.equal(base, 'main')
+  assert.deepEqual(files.map((f) => (f.deleted ? '-' : '') + f.path).sort(), ['-src/gone', 'src/committed é', 'src/edited', 'src/new'])
+})
+
+test('the parts a branch touches are marked, also inside closed containers and audience views', () => {
+  const viewer = (doc) => Object.assign(Object.create(CalmviewMap.prototype), { m: parseModel(doc), s: { branch: true }, cmp: null, _touched: { since: 'main', parts: { worker: [{ path: 'src/w.ts' }] } } })
+  const full = viewer(model)
+  assert.deepEqual(['app', 'worker', 'api'].map((id) => full.dNode(id)), ['inside', 'changed', null])
+  const view = viewer(applyView(model, { 'unique-id': 'v', keep: ['public', 'external'] }))
+  assert.equal(view.dNode('app--internal'), 'changed')
+  full.s.branch = false
+  assert.equal(full.dNode('app'), null)
 })

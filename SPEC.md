@@ -286,7 +286,9 @@ A small VS Code extension that opens the CALM files the skill writes and renders
 | --- | --- |
 | Preview | "Calmview: Open Preview" (and "Open Preview to the Side") on any `*.architecture.json` or `*.changes.json`, from the command palette, the editor title bar and the explorer context menu. Also offered as a custom editor ("Open With… › Calmview"), registered with `priority: "option"` so it never replaces the JSON editor or fights the FINOS CALM extension for the file. |
 | Live update | Re-renders on every edit to the document, not only on save, debounced (~300 ms). Invalid JSON keeps the last good drawing with a banner naming the parse error and line. The current view, selection, flow and step survive a re-render when their ids still exist. |
-| Source links | The details panel's source paths open in the workspace instead of on GitHub: a file opens, a folder is revealed in the explorer, a glob opens a quick pick of the matching files. Paths resolve against the folder that holds the model file, falling back to the workspace root, then to the repository on the web. |
+| Source links | The details panel's source paths open in the workspace instead of on GitHub: a file opens, a folder is revealed in the explorer, a glob opens a quick pick of the matching files. Paths resolve against the checkout the model describes (see Finding the code), then the model file's folder and the workspace root, then the repository on the web. |
+| Where am I | With a source file in front, the status bar names the part it belongs to. Clicking it, or "Calmview: Show This File's Part", selects that part in the preview. The most specific `sources` path wins; when several parts name the same file, the reader picks. |
+| Branch changes | Parts whose files differ from where the branch left the default branch, committed or not, are marked as changed, also from inside a closed container. A part's details list the files. "Changes" in the toolbar turns the marks off. Follows edits, commits and branch switches. Off in an untrusted workspace, because it runs git. |
 | Model links | A node with `detailed-architecture` pointing at a relative path or workspace file has an "Open its architecture" link that opens that file in a new preview. URLs and git refs stay plain links until stitching exists. |
 | Reveal in model | "Reveal in model" in the details panel moves the text cursor to the selected node, relationship or flow in the JSON (found by `unique-id`). The reverse, "Show in preview", selects the element under the cursor. |
 | Theme | Follows the VS Code colour theme: the extension sets the viewer's `theme` attribute from the webview's `vscode-light` / `vscode-dark` / `vscode-high-contrast` body class, and maps `--calmview-*` tokens to `--vscode-*` theme colours (interface font, foreground, background, focus border, link colour). |
@@ -294,6 +296,10 @@ A small VS Code extension that opens the CALM files the skill writes and renders
 | Problems | Runs the same checks as `check-calm.mjs` on open and on change, and reports failures and warnings in the Problems panel, placed on the offending element where it can be found. `open-questions` show as information diagnostics. Source paths are only checked when at least one of the model's exists, so a model of code that isn't in the workspace doesn't fill the panel. |
 
 Deep links don't apply inside a webview (there is no URL bar). "Copy Link to This View" in the preview's context menu builds the `#calmview-…` hash for the current state, so a reader can paste it after the published page's URL.
+
+### Finding the code
+
+A model can be kept in another repository than the one it describes. When `metadata.repository` isn't a remote of the checkout that holds the model, the extension looks for one that has it: first where the `calmview.repositories` setting says, then among the open folders and the folders beside them. A repository of the same name under another owner counts as a fork.
 
 ### How it reuses the viewer
 
@@ -303,6 +309,7 @@ Deep links don't apply inside a webview (there is no URL bar). "Copy Link to Thi
   - a `calmview-source` event, cancelable, fired when a source link is clicked (with the node id and path); the extension handles it and the default (open the repo URL) runs only when not cancelled. `calmview-model` does the same for a link to another model file;
   - a `calmview-state` event on every view change (view, node, flow, step, audience), with a matching `state` property to restore it, which replaces the URL hash when `deep-links` is off. The state is written as the hash is, so it doubles as the copied link;
   - `swap(model)` for live updates, which keeps the view;
+  - a `touched` property with the parts to mark as changed, for a branch being worked on;
   - a `select(id, step)` method for "Show in preview", and a `reveal` attribute that adds the "Reveal in model" links. Both use the ids in the file, also where an audience view merges or renumbers things.
 - **Checks shared with the validator.** The check logic lives in `scripts/lib/check.mjs`, which both the script and the extension import, so the CLI and the Problems panel never disagree.
 

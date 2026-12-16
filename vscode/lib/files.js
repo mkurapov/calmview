@@ -1,10 +1,20 @@
 // Which files are ours, and where the paths in a model lead.
 import * as vscode from 'vscode'
+import { codeOf } from './checkouts.js'
 
 export const isModel = (uri) => uri.path.endsWith('.architecture.json')
 export const isOurs = (uri) => isModel(uri) || uri.path.endsWith('.changes.json')
 
-/** Folders a path in the model is looked up in: the one holding the model, then the workspace's. */
+/** Folders a source path in the model is looked up in: the checkout it describes, then the ones around the model. */
+export async function sourceBases(uri, model) {
+  const { checkout, elsewhere } = await codeOf(uri, model)
+  if (!checkout) return basesOf(uri)
+  const code = uri.with({ path: vscode.Uri.file(checkout.root).path })
+  // In another repository, a path that happens to exist around the model is some other file.
+  return elsewhere ? [code] : [code, ...basesOf(uri).filter((b) => b.toString() !== code.toString())]
+}
+
+/** Folders around the model: the one holding it, then the workspace's. */
 export function basesOf(uri) {
   if (uri.scheme === 'untitled') return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri)
   const own = vscode.Uri.joinPath(uri, '..')
@@ -21,8 +31,8 @@ const stat = async (uri) => {
 }
 
 /** The first file or folder a relative path names, as { uri, folder }, or null. */
-export async function resolve(model, path) {
-  for (const base of basesOf(model)) {
+export async function resolve(bases, path) {
+  for (const base of bases) {
     const uri = vscode.Uri.joinPath(base, path)
     const found = await stat(uri)
     if (found) return { uri, folder: Boolean(found.type & vscode.FileType.Directory) }

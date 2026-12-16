@@ -10,9 +10,9 @@
   "keywords": ["architecture", "CALM", "FINOS", "diagram", "C4"],
   "type": "module",
   "main": "./extension.js",
-  "activationEvents": ["onLanguage:json"],
+  "activationEvents": ["onLanguage:json", "workspaceContains:**/*.architecture.json"],
   "capabilities": {
-    "untrustedWorkspaces": { "supported": true },
+    "untrustedWorkspaces": { "supported": "limited", "description": "What your branch changes is not marked on the map, because that runs git." },
     "virtualWorkspaces": { "supported": "limited", "description": "Source paths are not checked in the Problems panel." }
   },
   "scripts": {
@@ -21,10 +21,23 @@
     "package": "npx @vscode/vsce package --no-dependencies --skip-license"
   },
   "contributes": {
+    "configuration": {
+      "title": "Calmview",
+      "properties": {
+        "calmview.repositories": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "default": {},
+          "scope": "machine-overridable",
+          "markdownDescription": "Where the repositories your models describe are checked out, as `\"https://github.com/me/app\": \"~/code/app\"`. Only needed for one that isn't open here or in a folder beside one that is."
+        }
+      }
+    },
     "commands": [
       { "command": "calmview.openPreview", "title": "Open Preview", "category": "Calmview", "icon": "$(open-preview)" },
       { "command": "calmview.openPreviewToSide", "title": "Open Preview to the Side", "category": "Calmview", "icon": "$(open-preview)" },
       { "command": "calmview.showInPreview", "title": "Show in Preview", "category": "Calmview" },
+      { "command": "calmview.showPart", "title": "Show This File's Part", "category": "Calmview" },
       { "command": "calmview.revealInModel", "title": "Reveal in Model", "category": "Calmview" },
       { "command": "calmview.copyLink", "title": "Copy Link to This View", "category": "Calmview" }
     ],
@@ -41,6 +54,7 @@
         { "command": "calmview.openPreview", "when": "resourceFilename =~ /\\.(architecture|changes)\\.json$/" },
         { "command": "calmview.openPreviewToSide", "when": "resourceFilename =~ /\\.(architecture|changes)\\.json$/" },
         { "command": "calmview.showInPreview", "when": "editorTextFocus && resourceFilename =~ /\\.architecture\\.json$/" },
+        { "command": "calmview.showPart", "when": "calmview.hasPart" },
         { "command": "calmview.revealInModel", "when": "activeCustomEditorId == calmview.preview && resourceFilename =~ /\\.architecture\\.json$/" },
         { "command": "calmview.copyLink", "when": "activeCustomEditorId == calmview.preview" }
       ],

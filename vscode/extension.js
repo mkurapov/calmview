@@ -2,12 +2,14 @@
 import * as vscode from 'vscode'
 import { isModel, isOurs } from './lib/files.js'
 import { elementAt, parseTree } from './lib/json.js'
+import { Parts } from './lib/parts.js'
 import { Previews } from './lib/preview.js'
 import { watchProblems } from './lib/problems.js'
 
 /** @param {vscode.ExtensionContext} context */
 export function activate(context) {
   const previews = new Previews(context.extensionUri)
+  const parts = new Parts(previews)
 
   // The file a command is about: the one clicked, or the one in front, whatever kind of editor shows it.
   const target = (uri) => {
@@ -20,6 +22,7 @@ export function activate(context) {
 
   context.subscriptions.push(
     previews.register(),
+    parts.register(),
     watchProblems(),
     command('openPreview', async (uri) => {
       const file = target(uri)
@@ -41,8 +44,9 @@ export function activate(context) {
       if (element) await previews.select(editor.document.uri, element)
       else vscode.window.setStatusBarMessage('$(info) Put the cursor in a node, relationship or flow first', 4000)
     }),
+    command('showPart', () => parts.open()),
     command('revealInModel', () => previews.active?.reveal()),
     command('copyLink', () => previews.active?.copyLink()),
   )
-  return { previews } // for the tests
+  return { previews, parts } // for the tests
 }

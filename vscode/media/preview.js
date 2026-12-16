@@ -47,6 +47,7 @@ let last = Promise.resolve()
 addEventListener('message', ({ data }) => {
   last = last.then(async () => {
     if (data.type === 'model') await draw(data)
+    else if (data.type === 'touched') map.touched = data.touched
     else if (data.type === 'error') warn(good ? `${data.text}. Showing the last version that could be drawn.` : data.text)
     else if (data.type === 'select' && good && !map.select(data.id, data.step)) vscode.postMessage({ type: 'missing', id: data.id })
   })

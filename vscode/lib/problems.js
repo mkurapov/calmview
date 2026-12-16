@@ -1,7 +1,7 @@
 // The validator's checks in the Problems panel, each on the element it is about.
 import * as vscode from 'vscode'
 import { checkModel, sourceFinder } from '../shared/check.mjs'
-import { basesOf, debounce, DELAY, isModel } from './files.js'
+import { debounce, DELAY, isModel, sourceBases } from './files.js'
 import { anchorOf, nodeAt, parseTree } from './json.js'
 
 // Not git: and the like: the other side of a diff is not a file to fix.
@@ -12,7 +12,8 @@ export function watchProblems() {
   const problems = vscode.languages.createDiagnosticCollection('calmview')
   const open = new Map() // document uri -> { check, found: source path -> whether it exists }
 
-  const check = (doc, found) => {
+  const check = async (doc, found) => {
+    const { version } = doc
     const text = doc.getText()
     let model
     let tree
@@ -32,9 +33,11 @@ export function watchProblems() {
       d.source = 'Calmview'
       return d
     }
+    const bases = await sourceBases(doc.uri, model)
+    if (doc.isClosed || doc.version !== version) return // a later check is on its way
     let result
     try {
-      result = checkModel(model, { root: 'the model\'s folder or the workspace', found: sourceCheck(doc, model, found) })
+      result = checkModel(model, { root: 'the code this model describes', found: sourceCheck(doc, model, bases, found) })
     } catch (e) {
       // Half-typed entries (a null in a list, say) can be of a shape the checks don't expect.
       return problems.set(doc.uri, [entry(vscode.DiagnosticSeverity.Error)({ message: `Could not check this model: ${e.message}`, at: [] })])
@@ -76,9 +79,9 @@ export function watchProblems() {
 
 // Whether a source path exists, remembered between edits. Undefined, for no check, when none of the model's
 // paths do: then it describes code that isn't in this workspace.
-function sourceCheck(doc, model, known) {
+function sourceCheck(doc, model, bases, known) {
   if (doc.uri.scheme === 'untitled') return undefined
-  const finders = basesOf(doc.uri).map((uri) => sourceFinder(uri.fsPath))
+  const finders = bases.map((uri) => sourceFinder(uri.fsPath))
   const found = (source) => {
     if (typeof source !== 'string') return true
     if (!known.has(source)) known.set(source, finders.some((find) => find(source)))
