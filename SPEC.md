@@ -257,7 +257,7 @@ The viewer takes its look from the host page through a small set of design token
 
 | Output | Where it goes | How it picks up the host's style |
 | --- | --- | --- |
-| Web component (`<calmview-map src="model.json">`) plus a JS bundle | Docs sites: Docusaurus, MkDocs, Starlight, VitePress, plain HTML | Reads CSS custom properties (`--calmview-font`, `--calmview-fg`, `--calmview-accent`, `--calmview-border`, `--calmview-radius`, …), which pass into shadow DOM; `::part()` hooks for finer overrides; fonts and text colour inherit by default |
+| Web component (`<calmview-map src="model.json">`) plus a JS bundle | Docs sites: Docusaurus, MkDocs, Starlight, VitePress, plain HTML | Reads CSS custom properties (`--calmview-font`, `--calmview-fg`, `--calmview-accent`, `--calmview-border`, …), which pass into shadow DOM; `::part()` hooks for finer overrides; fonts and text colour inherit by default |
 | Standalone HTML | Wiki pages, attachments, iframes | Tokens baked in at build time from a theme file (`render --theme docs-theme.json`); an iframe can't inherit the host's CSS |
 
 - **Dark mode.** Follows the host's own switch: the `data-theme` attribute or class on `<html>` when one is present, `prefers-color-scheme` otherwise.

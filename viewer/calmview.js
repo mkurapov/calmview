@@ -13,7 +13,7 @@
 // pin-steps (in a flow, pin the toolbar, lifeline heads and the phase scrolled into at the top and scroll
 // each step up to just under them; on a phone, of the toolbar only its Back / Next row pins; meant for a page that is the map, so off by default).
 // Styling: CSS custom properties --calmview-font, --calmview-fg, --calmview-muted, --calmview-bg, --calmview-surface,
-// --calmview-border, --calmview-edge, --calmview-accent, --calmview-radius, --calmview-sticky-top (with pin-steps:
+// --calmview-border, --calmview-edge, --calmview-accent, --calmview-sticky-top (with pin-steps:
 // where the pinned toolbar and heads stop, below a host page's own sticky header);
 // ::part(toolbar|title|audience-select|flow-select|flow-start|flow-exit|step-nav|toggles|canvas|panel|card|context).
 
@@ -889,9 +889,6 @@ function layered(ids, links, o) {
         const min = c[i - 1] + crossLen(L[i - 1]) / 2 + gapN + crossLen(L[i]) / 2
         if (c[i] < min) c[i] = min
       }
-      // Parts of an open container stay packed together in their column, so its frame has no gaps;
-      // the nodes around them line up with the pack instead.
-      if (o.compact) for (let i = 1; i < L.length; i++) if (o.compact.has(L[i]) && o.compact.has(L[i - 1])) c[i] = c[i - 1] + step(i - 1, i)
       const shift = want.reduce((a, b) => a + b, 0) / L.length - c.reduce((a, b) => a + b, 0) / L.length
       L.forEach((id, i) => cross.set(id, c[i] + shift))
     }
@@ -903,7 +900,7 @@ function layered(ids, links, o) {
     const { w, h } = size(id)
     const main = layerStart[r] + (layerMain[r] - (dir === 'LR' ? w : h)) / 2
     const cr = cross.get(id) - (dir === 'LR' ? h : w) / 2
-    box.set(id, dir === 'LR' ? { x: main, y: cr, w, h, rank: r } : { x: cr, y: main, w, h, rank: r })
+    box.set(id, dir === 'LR' ? { x: main, y: cr, w, h } : { x: cr, y: main, w, h })
   }
   const res = normalise(box)
   const routes = new Map()
@@ -913,17 +910,17 @@ function layered(ids, links, o) {
 }
 
 // A smooth path from box A through placeholder points to box B.
-function routedPath(A, B, pts, dir, off = 0) {
+function routedPath(A, B, pts, dir) {
   const horiz = dir === 'LR'
   const first = pts[0]
   const last = pts[pts.length - 1]
   const S = horiz
-    ? { x: first.x > A.x + A.w / 2 ? A.x + A.w : A.x, y: A.y + A.h / 2 + off }
-    : { x: A.x + A.w / 2 + off, y: first.y > A.y + A.h / 2 ? A.y + A.h : A.y }
+    ? { x: first.x > A.x + A.w / 2 ? A.x + A.w : A.x, y: A.y + A.h / 2 }
+    : { x: A.x + A.w / 2, y: first.y > A.y + A.h / 2 ? A.y + A.h : A.y }
   const E = horiz
-    ? { x: last.x > B.x + B.w / 2 ? B.x + B.w : B.x, y: B.y + B.h / 2 + off }
-    : { x: B.x + B.w / 2 + off, y: last.y > B.y + B.h / 2 ? B.y + B.h : B.y }
-  const P = [S, ...pts.map((p) => (horiz ? { x: p.x, y: p.y + off } : { x: p.x + off, y: p.y })), E]
+    ? { x: last.x > B.x + B.w / 2 ? B.x + B.w : B.x, y: B.y + B.h / 2 }
+    : { x: B.x + B.w / 2, y: last.y > B.y + B.h / 2 ? B.y + B.h : B.y }
+  const P = [S, ...pts, E]
   let d = `M${r1(P[0].x)},${r1(P[0].y)}`
   for (let i = 1; i < P.length; i++) {
     const a = P[i - 1]
@@ -1182,40 +1179,6 @@ function reversed(d) {
   return out
 }
 
-// A titled frame around the boxes of `ids`. Grows the layout (shifting it when the frame would
-// start above or left of the origin) so the frame is never clipped.
-function frameAround(L, ids, id, pad = 12, title = 22) {
-  let x0 = Infinity
-  let y0 = Infinity
-  let x1 = -Infinity
-  let y1 = -Infinity
-  for (const k of ids) {
-    const b = L.box.get(k)
-    if (!b) continue
-    x0 = Math.min(x0, b.x)
-    y0 = Math.min(y0, b.y)
-    x1 = Math.max(x1, b.x + b.w)
-    y1 = Math.max(y1, b.y + b.h)
-  }
-  const f = { id, x: x0 - pad, y: y0 - pad - title, w: x1 - x0 + pad * 2, h: y1 - y0 + pad * 2 + title }
-  const dx = Math.max(0, -f.x)
-  const dy = Math.max(0, -f.y)
-  if (dx || dy) {
-    for (const b of L.box.values()) {
-      b.x += dx
-      b.y += dy
-    }
-    if (L.routes) for (const pts of L.routes.values()) for (const p of pts) (p.x += dx), (p.y += dy)
-    f.x += dx
-    f.y += dy
-    L.w += dx
-    L.h += dy
-  }
-  L.w = Math.max(L.w, f.x + f.w)
-  L.h = Math.max(L.h, f.y + f.h)
-  return f
-}
-
 function normalise(box) {
   let minX = Infinity
   let minY = Infinity
@@ -1236,7 +1199,7 @@ function normalise(box) {
 }
 
 // Edge geometry between two boxes, chosen from their relative position.
-function edgePath(A, B, off = 0) {
+function edgePath(A, B) {
   const acx = A.x + A.w / 2
   const acy = A.y + A.h / 2
   const bcx = B.x + B.w / 2
@@ -1246,8 +1209,8 @@ function edgePath(A, B, off = 0) {
     const right = B.x >= A.x + A.w - 1
     sx = right ? A.x + A.w : A.x
     ex = right ? B.x : B.x + B.w
-    sy = acy + off
-    ey = bcy + off
+    sy = acy
+    ey = bcy
     const dx = Math.max(24, Math.abs(ex - sx) / 2) * (right ? 1 : -1)
     c1x = sx + dx
     c1y = sy
@@ -1257,8 +1220,8 @@ function edgePath(A, B, off = 0) {
     const down = B.y >= A.y + A.h - 1
     sy = down ? A.y + A.h : A.y
     ey = down ? B.y : B.y + B.h
-    sx = acx + off
-    ex = bcx + off
+    sx = acx
+    ex = bcx
     const dy = Math.max(20, Math.abs(ey - sy) / 2) * (down ? 1 : -1)
     c1x = sx
     c1y = sy + dy
@@ -1383,7 +1346,7 @@ const MAP_MIN_SCALE = 0.6
 const NEST_PAD = 18
 const NEST_TITLE = 38
 function blockSize(n, sub) {
-  return { w: Math.max(sub.w + NEST_PAD * 2, 160, Math.round(n.name.length * 7.2) + 56), h: sub.h + NEST_PAD + NEST_TITLE, frame: true }
+  return { w: Math.max(sub.w + NEST_PAD * 2, 160, Math.round(n.name.length * 7.2) + 56), h: sub.h + NEST_PAD + NEST_TITLE }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1399,7 +1362,6 @@ const CSS = `
   --_border: var(--calmview-border, #d1d9e0);
   --_edge: var(--calmview-edge, #8c959f);
   --_accent: var(--calmview-accent, #236cc1);
-  --_radius: var(--calmview-radius, 8px);
   /* The one pale accent: the system's own boxes on the map, the current step's row and heads in a
      flow, and a pressed toggle. -under is the layer behind a box that holds parts. */
   --_tint: color-mix(in srgb, var(--_accent) 14%, var(--_surface));
@@ -1501,7 +1463,6 @@ a { color: var(--_accent); }
 /* View toggles: each its own button, apart from the others, so they read as independent on/off
    switches (not tabs of one choice). A pressed one gets an accent tint and outline. */
 .toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.toggles[hidden] { display: none; }
 .toggles button { padding: 2px var(--_ctl-px); }
 /* Both labels share one cell, so the button keeps its width when it switches between them. */
 .collapse:not([hidden]) { display: inline-grid; place-items: center; align-content: center; }
@@ -1586,7 +1547,6 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 :host(.narrow) .panel { flex-basis: auto; max-width: none; min-width: 0; width: 100%; border-left: 0; border-top: 1px solid var(--_border); }
 :is(.panel, .card) h3 { margin: 0 0 4px; font-size: calc(15px + var(--_up, 0px)); }
 :is(.panel, .card) h4 { margin: 14px 0 4px; font-size: calc(13px + var(--_up, 0px)); font-weight: 600; color: var(--_fg); }
-:is(.panel, .card) h5 { margin: 8px 0 2px; font-size: calc(12px + var(--_up, 0px)); font-weight: 600; color: var(--_muted); }
 :is(.panel, .card) p { margin: 0 0 8px; }
 :is(.panel, .card) :is(ul, ol) { margin: 0; padding-left: 18px; }
 :is(.panel, .card) li { margin: 2px 0; }
@@ -1649,7 +1609,6 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .tabs .n { margin-left: 5px; color: var(--_muted); font-variant-numeric: tabular-nums; }
 .tip { white-space: pre-line; position: fixed; inset: auto; left: 0; top: 0; margin: 0; border: 0; overflow: visible; pointer-events: none; z-index: 2147483647; max-width: 280px; background: var(--_fg); color: var(--_surface); font-size: 12.5px; padding: 6px 8px; border-radius: 6px; opacity: 0; transition: opacity .12s; }
 .tip.on { opacity: 1; }
-.empty { color: var(--_muted); padding: 24px 0; }
 
 /* SVG */
 .node { cursor: pointer; }
@@ -1668,7 +1627,6 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .node .glyph { fill: none; stroke: var(--_muted); stroke-width: 1.25; }
 .node .cap { fill: none; stroke: var(--_under); stroke-width: 1.25; } /* a cylinder's rim: a step deeper than its own fill */
 .node.external text { fill: var(--_muted); }
-.node.ghost { opacity: .6; }
 .node .shape, .frame rect { transition: stroke .12s; }
 .node:hover .shape { stroke: var(--_hover); }
 .node.selected .shape { stroke: var(--_select); stroke-width: 2; }
@@ -1688,7 +1646,7 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .edge .hit { fill: none; stroke: transparent; stroke-width: 12; }
 .edge.async .line { stroke-dasharray: 5 4; }
 .edge:hover .line { stroke: var(--_fg); opacity: 1; }
-.edge.selected .line, .edge.active .line { stroke: var(--_select); stroke-width: 2; opacity: 1; }
+.edge.active .line { stroke: var(--_select); stroke-width: 2; opacity: 1; }
 .edge.done .line { opacity: .75; } /* a step already passed: grey, but firmer than the ones to come */
 .edge text { fill: var(--_muted); font-size: 11px; font-family: var(--_font); paint-order: stroke; stroke: var(--_surface); stroke-width: 4px; stroke-linejoin: round; }
 .edge.active text { fill: var(--_accent); }
@@ -1873,7 +1831,6 @@ button:disabled { opacity: .4; cursor: default; }
 .panel .stops ~ h4 { margin: 24px 0 8px; }
 .panel .plain { list-style: none; padding: 0; } .panel .plain li { margin: 4px 0; }
 :host(.compact) .tour { align-items: stretch; gap: 4px; }
-.dlist { list-style: none; padding: 0; } .dlist li { margin: 2px 0; }
 `
 
 // ---------------------------------------------------------------------------------------------
@@ -1890,8 +1847,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, diff: 'tour', at: 'now', flowAt: 'now', stop: 0, spot: null, changes: true, flowChanges: true, details: true, stepDetails: false, allSteps: false, unfold: new Map() }
     this.m = null
     this._openIn = {} // by tab of a map with changes (see setDiff)
-    // The direction each level had last, across models, so a new choice turns it only when needed.
-    this._lastDir = new Map()
+    // The direction the map had last, across models, so a new choice turns it only when needed.
+    this._lastDir = null
   }
 
   set model(v) {
@@ -2298,9 +2255,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   }
   // Takes what isn't on this side out of a view laid out for both.
   trim(view) {
-    if (!this.cmp || view.kind !== 'level') return view
+    if (!this.cmp) return view
     view.ids = view.ids.filter((id) => !this.gone(id))
-    if (view.frames) view.frames = view.frames.filter((f) => !this.gone(f.id))
+    view.frames = view.frames.filter((f) => !this.gone(f.id))
     view.links = view.links.map((l) => ({ ...l, edges: l.edges.filter((e) => !this.edgeGone(e)) })).filter((l) => l.edges.length && !this.gone(l.a) && !this.gone(l.b))
     return view
   }
@@ -2626,79 +2583,41 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // ---------------------------------------------------------------------------------------------
   // Views
 
-  // The node at the current level that stands for `id`, and whether it sits inside the current container.
-  rep(id, C) {
-    const p = this.m.path(id)
-    const pc = C ? this.m.path(C) : []
-    let k = 0
-    while (k < pc.length && k < p.length && p[k] === pc[k]) k++
-    if (k >= p.length) return null
-    return { id: p[k], inside: k === pc.length }
-  }
-
-  buildLevel(C) {
+  // The map: every top-level box, with the open containers drawn in place.
+  buildLevel() {
     const { N, edges, roots } = this.m
-    const kids = (C ? N.get(C).children : roots).filter((id) => this.shown(id))
-    const ghosts = new Set()
-    const agg = new Map()
-    // The container's own connections (e.g. a worker's calls to its database) stay visible after
-    // drilling in: they attach to the container's frame. With no visible parts there is no frame,
-    // so the container is drawn as a plain node instead.
-    const at = (id) => (C && id === C ? { id: C, inside: true } : this.rep(id, C))
+    const ids = roots.filter((id) => this.shown(id))
     // Inside a container opened in place, a connection runs on to the part it reaches, as deep as
-    // the open containers go. The layout uses the links between this level's boxes; the drawing these.
-    const deep = (id, top) => {
-      if (!top.inside || top.id === C) return top.id
+    // the open containers go. The layout uses the links between the top-level boxes; the drawing these.
+    const deep = (id) => {
       const p = this.m.path(id)
-      let i = p.indexOf(top.id)
+      let i = 0
       while (this.isOpen(p[i]) && i + 1 < p.length && this.shown(p[i + 1])) i++
       return p[i]
     }
+    const agg = new Map()
     const drawn = new Map()
     for (const e of edges) {
       if (!this.shown(e.src) || !this.shown(e.dst)) continue
-      const a = at(e.src)
-      const b = at(e.dst)
-      if (!a || !b || (!a.inside && !b.inside)) continue
-      if (!this.shown(a.id) || !this.shown(b.id)) continue
-      const da = deep(e.src, a)
-      const db = deep(e.dst, b)
+      const a = this.m.path(e.src)[0]
+      const b = this.m.path(e.dst)[0]
+      if (!this.shown(a) || !this.shown(b)) continue
+      const da = deep(e.src)
+      const db = deep(e.dst)
       if (da !== db) {
         const key = `${da}>${db}`
         if (!drawn.has(key)) drawn.set(key, { key, a: da, b: db, edges: [] })
         drawn.get(key).edges.push(e)
       }
-      if (a.id === b.id) continue
-      if (!a.inside) ghosts.add(a.id)
-      if (!b.inside) ghosts.add(b.id)
-      const key = `${a.id}>${b.id}`
-      if (!agg.has(key)) agg.set(key, { key, a: a.id, b: b.id, edges: [] })
-      agg.get(key).edges.push(e)
+      if (a !== b) agg.set(`${a}>${b}`, { a, b })
     }
-    const hasSelf = C && [...agg.values()].some((l) => l.a === C || l.b === C)
-    const onFrame = hasSelf && kids.length > 0
-    if (hasSelf && !onFrame) kids.push(C)
-    const ids = [...kids, ...[...ghosts].sort((x, y) => N.get(x).i - N.get(y).i)]
-    const links = [...agg.values()].map((l) => ({ a: l.a, b: l.b }))
-    // Lay out without the frame's own links: the frame is not a box in the columns.
-    const laid = onFrame ? links.filter((l) => l.a !== C && l.b !== C) : links
+    const links = [...agg.values()]
     const side = this.outerSides(ids, links)
-    // Inside a container, its own parts stay in the middle columns even when they look external
-    // (another scope's system the container includes): an outer column would pull the frame over
-    // the ghosts that share it.
-    if (C) for (const k of kids) side.delete(k)
-    // Every ghost sits outside the container, so it goes to an outer column too: left when it calls in.
-    for (const g of ghosts) {
-      if (side.has(g)) continue
-      const calls = links.filter((l) => l.a === g).length
-      side.set(g, calls >= links.filter((l) => l.b === g).length ? 'left' : 'right')
-    }
-    const o = { side, compact: C ? new Set(kids) : undefined }
     // A container opened in place is a block holding its parts' own layout.
     const subs = new Map()
     const sizes = new Map()
     for (const id of ids) {
-      if (!ghosts.has(id) && id !== C && this.isOpen(id)) {
+      if (this.isOpen(id)) {
         const sub = this.nestIn(id)
         subs.set(id, sub)
         sizes.set(id, blockSize(N.get(id), sub))
@@ -2713,16 +2632,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (!isFan(out.map((x) => (x.a ? x.l.a : x.l.b)))) continue
       for (const x of out) fanned.add(side.get(this.m.path(x.a ? x.l.b : x.l.a)[0]) === 'left' ? 'left' : 'right')
     }
-    const L = this.layLevel(this.levelDir(C, ids, laid, size, o, fanned.size * (FAN_PAD + FAN_GAP)), ids, laid, size, o)
-    // Inside a container: frame its parts, so the grouping stays visible after drilling in.
-    const frames = C && kids.length ? [frameAround(L, kids, C)] : undefined
-    // The frame stands in for the container: its own edges run to and from the frame's border.
-    if (onFrame) L.box.set(C, { ...frames[0] })
+    const L = this.layLevel(this.levelDir(ids, links, size, side, fanned.size * (FAN_PAD + FAN_GAP)), ids, links, size, side)
     // Containers opened in place: a frame each, outermost first, with their parts placed inside.
     const opened = []
     const all = [...ids]
     const place = (id, b) => {
-      opened.push({ id, x: b.x, y: b.y, w: b.w, h: b.h, open: true })
+      opened.push({ id, x: b.x, y: b.y, w: b.w, h: b.h })
       const sub = subs.get(id)
       const ox = b.x + (b.w - sub.w) / 2
       const oy = b.y + NEST_TITLE
@@ -2739,7 +2654,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       }
     }
     for (const id of ids) if (subs.has(id)) place(id, L.box.get(id))
-    const view = { kind: 'level', ids: all, ghosts, framed: new Set(opened.map((f) => f.id)), links: [...drawn.values()], sizes, L, frames: frames || opened.length ? [...(frames || []), ...opened] : undefined }
+    const view = { kind: 'level', ids: all, framed: new Set(opened.map((f) => f.id)), links: [...drawn.values()], sizes, L, frames: opened }
     this.makeRoom(view)
     return view
   }
@@ -2762,9 +2677,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const own = new Set(peers.map((x) => x.f.id))
       const around = new Set([...own].flatMap((id) => this.m.path(id).slice(0, -1)))
       const by = FAN_PAD + FAN_GAP
-      const boxes = new Map([...(view.frames || []).map((f) => [f, f.id]), ...[...L.box].map(([id, b]) => [b, id])])
+      const boxes = new Map([...view.frames.map((f) => [f, f.id]), ...[...L.box].map(([id, b]) => [b, id])])
       // A box moves with the outermost open frame it is in, so no frame is torn from its parts.
-      const open = new Map((view.frames || []).map((f) => [f.id, { ...f }]))
+      const open = new Map(view.frames.map((f) => [f.id, { ...f }]))
       const moves = new Map()
       for (const [b, id] of boxes) {
         const path = this.m.path(id)
@@ -2857,9 +2772,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return Math.max(320, ((body && body.clientWidth) || this.clientWidth || 800) - 24)
   }
 
-  layLevel(dir, ids, links, size, o) {
+  layLevel(dir, ids, links, size, side) {
     const wide = this.s.protocols ? 40 : 0 // room for labels between columns
-    return layered(ids, links, { ...o, dir, size, gapRank: dir === 'LR' ? 64 + wide : 44 + wide / 2 })
+    return layered(ids, links, { side, dir, size, gapRank: dir === 'LR' ? 64 + wide : 44 + wide / 2 })
   }
 
   // The level's direction: left to right, unless that would not fit the width even shrunk as far as a
@@ -2868,13 +2783,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // right fitting (selecting a node, opening a container that still fits) never does. A level that went
   // top to bottom turns back only once left to right fits with room to spare (MAP_MIN_SCALE + 0.1), so a
   // width or a container near the edge doesn't flip it back and forth.
-  levelDir(C, ids, links, size, o, extra = 0) {
-    const key = C || ''
+  levelDir(ids, links, size, side, extra = 0) {
     const avail = this.mapWidth()
-    const fit = (dir) => Math.min(1, avail / Math.max(1, this.layLevel(dir, ids, links, size, o).w + (dir === 'LR' ? extra : 0)))
+    const fit = (dir) => Math.min(1, avail / Math.max(1, this.layLevel(dir, ids, links, size, side).w + (dir === 'LR' ? extra : 0)))
     const lr = fit('LR')
-    const dir = this._lastDir.get(key) === 'TB' ? (lr >= MAP_MIN_SCALE + 0.1 ? 'LR' : 'TB') : lr < MAP_MIN_SCALE && fit('TB') > lr ? 'TB' : 'LR'
-    this._lastDir.set(key, dir)
+    const dir = this._lastDir === 'TB' ? (lr >= MAP_MIN_SCALE + 0.1 ? 'LR' : 'TB') : lr < MAP_MIN_SCALE && fit('TB') > lr ? 'TB' : 'LR'
+    this._lastDir = dir
     return dir
   }
 
@@ -3152,7 +3066,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     }
     const gap = HEAD_GAP
     const H = bottom
-    return { kind: 'seq', ids: [...cols.keys()], cols, sizes, frames, framed, squashed: new Set([...cols.keys()].filter((id) => sq.has(id))), rows, phases, hops, headTop, headH, gap, bottom, W, H }
+    return { kind: 'seq', ids: [...cols.keys()], cols, sizes, frames, framed, squashed: new Set([...cols.keys()].filter((id) => sq.has(id))), rows, phases, headTop, headH, gap, bottom, W, H }
   }
 
   renderSeq(view, flow) {
@@ -3165,8 +3079,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // Bands, outermost first, so nested ones draw on top.
     for (const f of view.frames) {
       const n = N.get(f.id)
-      const cls = `frame band${this.isExternal(n) ? ' external' : ''}`
-      out.push(`<g class="${cls}" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><rect x="${r1(f.x)}" y="${r1(f.y)}" width="${r1(f.w)}" height="${r1(f.h)}" rx="14"/><text x="${r1(f.x + 26)}" y="${r1(f.y + 16)}">${esc(f.title)}</text></g>`)
+      out.push(`<g class="frame band" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><rect x="${r1(f.x)}" y="${r1(f.y)}" width="${r1(f.w)}" height="${r1(f.h)}" rx="14"/><text x="${r1(f.x + 26)}" y="${r1(f.y + 16)}">${esc(f.title)}</text></g>`)
       // The toggle that squashes the band into one lifeline.
       out.push(`<g class="squash" data-squash="${esc(f.id)}" tabindex="0" role="button" aria-label="${esc(`Squash ${n.name} into one lifeline`)}"><title>Squash ${esc(n.name)} into one lifeline</title>${collapseIcon(f.x + 14, f.y + 11.75)}</g>`)
     }
@@ -3206,13 +3119,13 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     for (const p of view.phases) {
       const cur = s.step >= p.at && s.step < p.end
       const base = p.y + p.h - 12
-      out.push(`<g class="seq-phase${cur ? ' current' : ''}" data-step="${p.at}" data-phase="1" role="heading" aria-level="3" aria-label="${esc(`Phase: ${p.name}, steps ${view.rows[p.at].step.num} to ${view.rows[p.end - 1].step.num}`)}"><rect class="hit-row" x="${-pad / 2}" y="${r1(p.y)}" width="${r1(view.W + pad)}" height="${r1(p.h)}"/><text x="0" y="${r1(base)}">${esc(p.name)}</text></g>`)
+      out.push(`<g class="seq-phase${cur ? ' current' : ''}" data-step="${p.at}" role="heading" aria-level="3" aria-label="${esc(`Phase: ${p.name}, steps ${view.rows[p.at].step.num} to ${view.rows[p.end - 1].step.num}`)}"><rect class="hit-row" x="${-pad / 2}" y="${r1(p.y)}" width="${r1(view.W + pad)}" height="${r1(p.h)}"/><text x="0" y="${r1(base)}">${esc(p.name)}</text></g>`)
     }
     // Messages.
     for (const r of view.rows) {
       const ay = r.y + r.h - 12 - (r.proto && r.from !== r.to ? 12 : 0)
       const async = this.m.brokers.has(r.from) || this.m.brokers.has(r.to)
-      let cls = 'edge seq-msg' + (async ? ' async' : '') + ((r.step.depth || 1) > 1 ? ' deep' : '')
+      let cls = 'edge seq-msg' + (async ? ' async' : '')
       const chg = this.marked() ? { gone: 'removed' }[r.step.change] || r.step.change : ''
       if (chg) cls += ` c-${chg}`
       let marker = 'mk'
@@ -3311,7 +3224,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.renderTitle(flow)
     const seq = !!flow
     this.classList.toggle('seq', seq)
-    const view = seq ? this.buildSeq(flow) : this.trim(this.buildLevel(null))
+    const view = seq ? this.buildSeq(flow) : this.trim(this.buildLevel())
     this.view = view
     this.renderDiffbar()
     // A flow draws every stop it uses, so Infrastructure does nothing there and doesn't show.
@@ -3521,31 +3434,28 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // An open container has no arrows of its own, so selecting one brings out what is in it instead: its
     // parts stay as they are, the arrows between them light up and everything outside it steps back.
     const focus = this.focused()
-    const opened = !!sel && (view.frames || []).some((f) => f.id === sel)
+    const opened = !!sel && view.frames.some((f) => f.id === sel)
     const inside = (id) => opened && id !== sel && this.m.path(id).includes(sel)
 
     out.push(MARKERS)
 
-    // Frames: the container drilled into, and every container opened in place
-    if (view.frames) {
-      for (const f of view.frames) {
-        const n = N.get(f.id)
-        let cls = 'frame'
-        if (this.isExternal(n)) cls += ' external'
-        if (sel === f.id) cls += ' selected'
-        const fd = this.dOwn(f.id)
-        if (fd) cls += ` d-${fd}`
-        if (focus && ![...focus.nodes].some((id) => this.m.path(id).includes(f.id))) cls += ' away'
-        out.push(`<g class="${cls}" data-id="${esc(f.id)}" data-frame="1" tabindex="0" role="button" aria-label="${esc(f.title || n.name)}">
+    // Frames: every container opened in place
+    for (const f of view.frames) {
+      const n = N.get(f.id)
+      let cls = 'frame'
+      if (sel === f.id) cls += ' selected'
+      const fd = this.dOwn(f.id)
+      if (fd) cls += ` d-${fd}`
+      if (focus && ![...focus.nodes].some((id) => this.m.path(id).includes(f.id))) cls += ' away'
+      out.push(`<g class="${cls}" data-id="${esc(f.id)}" data-frame="1" tabindex="0" role="button" aria-label="${esc(n.name)}">
           <rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="22"/></g>`)
-      }
     }
     // Frame titles go above the edges, so an arrow crossing into a frame doesn't cover its name.
-    // A container opened in place has an icon before its name that closes it again.
-    const frameTitles = (view.frames || []).map((f) => {
-      const name = f.title || N.get(f.id).name
-      const title = `<g class="frame${sel === f.id ? ' selected' : ''}" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><text x="${f.x + (f.open ? 31 : NEST_PAD)}" y="${f.y + 24}">${esc(name)}</text></g>`
-      return f.open ? title + foldToggle(f.id, name, f.x + 19, f.y + 19.25) : title
+    // The icon before a name closes the container again.
+    const frameTitles = view.frames.map((f) => {
+      const { name } = N.get(f.id)
+      const title = `<g class="frame${sel === f.id ? ' selected' : ''}" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><text x="${f.x + 31}" y="${f.y + 24}">${esc(name)}</text></g>`
+      return title + foldToggle(f.id, name, f.x + 19, f.y + 19.25)
     })
 
     // Edges
@@ -3584,14 +3494,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // Nodes
     for (const id of view.ids) {
       const b = box.get(id)
-      if (!b || (view.framed && view.framed.has(id))) continue
+      if (!b || view.framed.has(id)) continue
       const n = N.get(id)
       const lines = (view.sizes.get(id) || {}).lines || nodeSize(n).lines
-      const container = n.children.some((c) => this.shown(c)) && view.kind === 'level'
-      const ghost = view.ghosts.has(id)
+      const container = n.children.some((c) => this.shown(c))
       let cls = 'node'
       if (container) cls += ' container'
-      if (ghost) cls += ' ghost'
       if (this.isExternal(n)) cls += ' external'
       else if (n.type === 'actor') cls += ' actor'
       if (sel === id) cls += ' selected'
@@ -3601,10 +3509,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (nd) cls += ` d-${nd}`
       else if (this.marked()) cls += ' d-same'
       if (focus && !focus.nodes.has(id)) cls += ' away'
-      // A container at this level opens in place on click (its stacked box says it has parts); one
-      // from another level (a ghost) goes there.
-      const label = (container ? `${n.name}, ${n.children.length} parts, ${ghost ? 'go into it' : 'open here'}` : n.name) + (nd ? `, ${DIFF_WORDS[nd]}` : '')
-      out.push(`<g class="${cls}" data-id="${esc(id)}" tabindex="0" role="button" aria-label="${esc(label)}"${container && !ghost ? ' aria-expanded="false"' : ''}>${shape(n, b, container, this.m.brokers.has(id))}${text(n, b, lines)}${nd && !(focus && !focus.nodes.has(id)) ? badge(nd, b) : ''}</g>`)
+      // A container opens in place on click (its stacked box says it has parts).
+      const label = (container ? `${n.name}, ${n.children.length} parts, open here` : n.name) + (nd ? `, ${DIFF_WORDS[nd]}` : '')
+      out.push(`<g class="${cls}" data-id="${esc(id)}" tabindex="0" role="button" aria-label="${esc(label)}"${container ? ' aria-expanded="false"' : ''}>${shape(n, b, container, this.m.brokers.has(id))}${text(n, b, lines)}${nd && !(focus && !focus.nodes.has(id)) ? badge(nd, b) : ''}</g>`)
     }
 
     if (!view.ids.length) {
@@ -3670,7 +3577,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // Links between the parts of an open container and boxes outside it, grouped by the side of its frame they
   // cross. Only where it saves a tangle (isFan); each group is drawn by fan().
   fans(view) {
-    if (!view.frames || view.kind !== 'level') return []
     const { box } = view.L
     const frames = [...view.frames].sort((x, y) => y.w * y.h - x.w * x.h)
     const groups = new Map()
@@ -3702,12 +3608,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   strands(view) {
     const { N } = this.m
     const { box } = view.L
-    const framed = (id) => !!(view.framed && view.framed.has(id))
+    const framed = (id) => view.framed.has(id)
     // Where arrows meet a box: at the middle of its front layer, but stopping at the layer behind when it
     // holds parts, or that layer would cover their heads.
     const port = (id, horiz) => {
       const b = box.get(id)
-      const stacked = view.kind === 'level' && !this.m.brokers.has(id) && !framed(id) && N.get(id).children.some((c) => this.shown(c))
+      const stacked = !this.m.brokers.has(id) && !framed(id) && N.get(id).children.some((c) => this.shown(c))
       return !stacked ? b : horiz ? { ...b, w: b.w + STACK } : { ...b, h: b.h + STACK }
     }
     // The boxes and frames an arrow between these has no business behind: all but the ones they are in or hold.
