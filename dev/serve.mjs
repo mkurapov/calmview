@@ -27,6 +27,7 @@ import {
   sep,
 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { themeToCss } from "../scripts/lib/theme.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cwd = process.cwd();
@@ -132,17 +133,7 @@ async function themeCss(themePath) {
     if (!allowed(full)) throw new Error("outside the project and the given paths");
     themeFiles.add(full);
     watchDir(dirname(full), false);
-    const theme = JSON.parse(await readFile(full, "utf8"));
-    const name = (k) => (k.startsWith("--") ? k : `--calmview-${k}`);
-    const decls = (o) =>
-      Object.entries(o || {})
-        .filter(([k, v]) => k !== "dark" && typeof v !== "object")
-        .map(([k, v]) => `${name(k)}: ${String(v).replace(/[;{}<>]/g, "")};`)
-        .join(" ");
-    return (
-      `calmview-map { ${decls(theme)} }` +
-      (theme.dark ? ` calmview-map[data-theme='dark'] { ${decls(theme.dark)} }` : "")
-    );
+    return themeToCss(JSON.parse(await readFile(full, "utf8")));
   } catch (e) {
     return `/* theme ${themePath}: ${String(e.message).replace(/\*\/|</g, "")} */`;
   }

@@ -30,6 +30,15 @@ function metaOf(x) {
   return m && typeof m === 'object' ? m : {}
 }
 
+// The web address of the model's repository, without a trailing slash; empty when it isn't a URL.
+function repoUrl(meta) {
+  const repo = String(meta.repository || '').replace(/\/$/, '')
+  return /^https?:\/\//.test(repo) ? repo : ''
+}
+
+// A flow's transitions in the order they happen.
+const orderedSteps = (f) => [...(f.transitions || [])].sort((a, b) => (a['sequence-number'] ?? 0) - (b['sequence-number'] ?? 0))
+
 // What a flow step carries (metadata.messages on a transition): the requests, responses or documents
 // sent over it, each { name, format?, description?, doc?, example? }. A bare object counts as a list of one.
 function messagesOf(t) {
@@ -174,8 +183,7 @@ function parseModel(doc, opts = {}) {
   const anySources = [...N.values()].some((n) => Array.isArray(n.meta.sources) && n.meta.sources.length)
 
   const flows = (doc.flows || []).map((f) => {
-    const steps = [...(f.transitions || [])]
-      .sort((a, b) => (a['sequence-number'] ?? 0) - (b['sequence-number'] ?? 0))
+    const steps = orderedSteps(f)
       // A step names a relationship; an interacts relationship becomes one edge per node, so take its first.
       .map((t) => {
         const e = edges.find((x) => x.relId === t['relationship-unique-id'])
@@ -398,8 +406,7 @@ function applyView(doc, view) {
     if (hide.has(f['unique-id'])) continue
     const ts = []
     const before = new Map() // old sequence number -> how many steps were kept before it
-    const sorted = [...(f.transitions || [])].sort((x, y) => (x['sequence-number'] ?? 0) - (y['sequence-number'] ?? 0))
-    for (const tr of sorted) {
+    for (const tr of orderedSteps(f)) {
       before.set(tr['sequence-number'], ts.length)
       const rel = alias.get(tr['relationship-unique-id'])
       if (!rel) continue
@@ -610,7 +617,6 @@ function mergeModels(file, cmp, side) {
 
   // Flows. Each step keeps `pair`, its row in the two sides lined up, so a reader who switches sides stays
   // at the same point of the flow.
-  const ordered = (f) => [...(f.transitions || [])].sort((a, b) => (a['sequence-number'] ?? 0) - (b['sequence-number'] ?? 0))
   const build = (f, rows) => {
     const seq = new Map() // the flow's own numbers -> the numbers here, for its phases
     const transitions = rows.map((r, i) => {
@@ -622,7 +628,7 @@ function mergeModels(file, cmp, side) {
     return { ...f, transitions, metadata: { ...m, ...(phases ? { phases } : {}) } }
   }
   // parseModel drops a step whose relationship is missing; the rows count only the ones it keeps.
-  const steps = (f, M) => ordered(f).filter((t) => M.edges.some((e) => e.relId === t['relationship-unique-id']))
+  const steps = (f, M) => orderedSteps(f).filter((t) => M.edges.some((e) => e.relId === t['relationship-unique-id']))
   const oldRel = (t) => was.get(A.edges.find((e) => e.relId === t['relationship-unique-id']).id)
   const thenFlow = (f, rows) => {
     const ts = steps(f, A)
@@ -1237,6 +1243,17 @@ function edgePath(A, B) {
   return { d: `M${r1(sx)},${r1(sy)} C${r1(c1x)},${r1(c1y)} ${r1(c2x)},${r1(c2y)} ${r1(ex)},${r1(ey)}`, mx, my }
 }
 const r1 = (n) => Math.round(n * 10) / 10
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi))
+// How much two { x, y, w, h } boxes cover each other, in square pixels.
+const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+const TIP_GAP = 8 // between a tip and what it is beside, and the window's edge
+const windowSize = () => ({ vw: document.documentElement.clientWidth || window.innerWidth, vh: document.documentElement.clientHeight || window.innerHeight })
+// The nearest place to (x, y) where a w by h box is inside the window.
+function clampToWindow(x, y, w, h) {
+  const { vw, vh } = windowSize()
+  return [clamp(x, TIP_GAP, vw - TIP_GAP - w), clamp(y, TIP_GAP, vh - TIP_GAP - h)]
+}
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 // Arrowheads: a fixed size in user space (not scaled by stroke width), so a selected, thicker
 // line gets the same arrow as a resting one. The line stops MK_TRIM short of the box and the
@@ -1297,6 +1314,7 @@ const PAD_X = 16 // a box's side padding
 const GLYPH = 20 // room for an actor's glyph before its name
 const STACK = 5 // offset of the layer behind a box that holds parts
 const CHARS = 22
+const STEP_CH = 6.6 // width of a character of step text, estimated before it is drawn
 const HEAD_CHARS = 16 // a flow's lifeline heads wrap sooner, to keep the columns close
 // Database cylinders: the top cap's depth, and a narrower wrap so long names go onto two lines.
 const CAP = 6
@@ -2306,7 +2324,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const left = Math.min(...rs.map((r) => r.left)) - box.left - 16
     const right = Math.max(...rs.map((r) => r.right)) - box.left + 16
     const by = left < 0 || right - left > box.width ? left : right > box.width ? right - box.width : 0
-    if (by) stage.scrollTo({ left: stage.scrollLeft + by, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    if (by) stage.scrollTo({ left: stage.scrollLeft + by, behavior: reducedMotion() ? 'auto' : 'smooth' })
   }
   // Goes to a stop, opening whatever is closed around what it is about.
   goStop(i) {
@@ -2613,16 +2631,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     }
     const links = [...agg.values()]
     const side = this.outerSides(ids, links)
-    // A container opened in place is a block holding its parts' own layout.
-    const subs = new Map()
-    const sizes = new Map()
-    for (const id of ids) {
-      if (this.isOpen(id)) {
-        const sub = this.nestIn(id)
-        subs.set(id, sub)
-        sizes.set(id, blockSize(N.get(id), sub))
-      } else sizes.set(id, nodeSize(N.get(id)))
-    }
+    const { subs, sizes } = this.sizeBoxes(ids)
     const size = (id) => sizes.get(id)
     // The arrows of an open container may need more room beside its frame (see makeRoom); count it when
     // choosing the direction, or a map that only just fits would end up scrolling.
@@ -2708,19 +2717,27 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return this.s.open.has(id) && this.canOpen(id)
   }
 
+  // The size of each box, and the layout inside the ones that are open: a container opened in place is a
+  // block holding its parts' own layout.
+  sizeBoxes(ids) {
+    const { N } = this.m
+    const subs = new Map()
+    const sizes = new Map()
+    for (const id of ids) {
+      if (this.isOpen(id)) {
+        const sub = this.nestIn(id)
+        subs.set(id, sub)
+        sizes.set(id, blockSize(N.get(id), sub))
+      } else sizes.set(id, nodeSize(N.get(id)))
+    }
+    return { subs, sizes }
+  }
+
   // The parts of a container opened in place, laid out on their own, with its open parts nested the same way.
   nestIn(C) {
     const { N, edges } = this.m
     const kids = N.get(C).children.filter((id) => this.shown(id))
-    const subs = new Map()
-    const sizes = new Map()
-    for (const k of kids) {
-      if (this.isOpen(k)) {
-        const sub = this.nestIn(k)
-        subs.set(k, sub)
-        sizes.set(k, blockSize(N.get(k), sub))
-      } else sizes.set(k, nodeSize(N.get(k)))
-    }
+    const { subs, sizes } = this.sizeBoxes(kids)
     const kidSet = new Set(kids)
     const toKid = (id) => this.m.path(id).find((p) => kidSet.has(p))
     const seen = new Set()
@@ -3020,7 +3037,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     place(root, 0, 0)
     const W = root.w
     // Rows: the step's text sits above its arrow, wrapped to the arrow's span (at least a readable width).
-    const SCH = 6.6 // and of step text (FONT, 12.5px)
     const stepW = Math.max(120, Number(this.getAttribute('step-width')) || 270)
     let y = headTop + headH + 22
     // A phase is a header row before its first step: its name over a rule across the whole width.
@@ -3040,8 +3056,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const lw = Math.min(Math.max(stepW, span - 16), Math.max(270, W - 4))
       const text = `${h.step.change === 'removed' ? '' : `${h.step.num || h.i + 1}. `}${h.step.desc || `${N.get(h.from).name} → ${N.get(h.to).name}`}`
       // Step text gets three lines; node names stay at two.
-      const lines = wrap(text, Math.floor(lw / SCH), Math.floor(lw / SCH), 3)
-      const tw = Math.max(...lines.map((l) => l.length)) * SCH
+      const lines = wrap(text, Math.floor(lw / STEP_CH), Math.floor(lw / STEP_CH), 3)
+      const tw = Math.max(...lines.map((l) => l.length)) * STEP_CH
       // A call to itself (a squashed container's inner hop) centres its text on the lifeline, above the loop.
       const mid = h.from === h.to ? a.cx : (a.cx + b.cx) / 2
       const lx = Math.min(Math.max(mid, tw / 2 + 2), W - tw / 2 - 2)
@@ -3100,20 +3116,16 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const n = N.get(id)
       const z = view.sizes.get(id)
       const b = { x: c.x, y: view.headTop, w: z.w, h: z.h }
-      let cls = 'node'
-      if (this.isExternal(n)) cls += ' external'
-      else if (n.type === 'actor') cls += ' actor'
-      if (view.framed.has(id)) cls += ' container'
       const squashed = view.squashed.has(id)
-      if (squashed) cls += ' squashed'
-      if (active && (active.from === id || active.to === id)) cls += ' active'
-      const nd = squashed ? this.dNode(id) : this.dOwn(id)
-      if (nd) cls += ` d-${nd}`
-      else if (this.marked()) cls += ' d-same'
       // A squashed container's head is drawn as a stack, and clicking it opens the band again.
-      const sqa = squashed ? ` data-squash="${esc(id)}" tabindex="0" role="button"` : ''
-      const label = n.name + (squashed ? ', squashed; press to show its parts' : '') + (nd ? `, ${DIFF_WORDS[nd]}` : '')
-      heads.push(`<g class="${cls}" data-id="${esc(id)}"${sqa} aria-label="${esc(label)}">${squashed ? `<title>${esc(n.name)}: click to show its parts</title>` : ''}${shape(n, b, squashed, this.m.brokers.has(id))}${text(n, b, z.lines)}${nd ? badge(nd, b) : ''}</g>`)
+      heads.push(this.nodeMarkup(n, b, z.lines, {
+        cls: [view.framed.has(id) && 'container', squashed && 'squashed', active && (active.from === id || active.to === id) && 'active'],
+        change: squashed ? this.dNode(id) : this.dOwn(id),
+        attrs: squashed ? ` data-squash="${esc(id)}" tabindex="0" role="button"` : '',
+        label: n.name + (squashed ? ', squashed; press to show its parts' : ''),
+        title: squashed ? `${n.name}: click to show its parts` : '',
+        stacked: squashed
+      }))
     }
     // Phase headers: a plain heading; the one the current step is in is drawn in accent.
     for (const p of view.phases) {
@@ -3161,11 +3173,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (hasDetails(r.step)) {
         const open = s.stepDetails && r.i === s.step
         const what = `${open ? 'Hide' : 'Show'} the details of step ${r.step.num}`
-        const x = r.lx + (r.lines[r.lines.length - 1].length * 6.6) / 2 + INFO / 2 + INFO_GAP
+        const x = r.lx + (r.lines[r.lines.length - 1].length * STEP_CH) / 2 + INFO / 2 + INFO_GAP
         info = `<g class="seq-info${open ? ' open' : ''}" data-details="${r.i}" transform="translate(${r1(x)},${r1(ty + (r.lines.length - 1) * LINE - 4)})" tabindex="0" role="button" aria-pressed="${open}" aria-label="${esc(what)}"><title>${esc(what)}</title><rect class="hit" x="-9" y="-10" width="22" height="20"/><rect class="box" x="${-INFO / 2}" y="-7" width="${INFO}" height="14" rx="3.5"/><path d="M-3.5,-3 h7 M-3.5,0 h7 M-3.5,3 h4"/></g>`
       }
       // The plate's size is estimated here and fitted to the drawn text below.
-      const tw = Math.max(...r.lines.map((l) => l.length)) * 6.6
+      const tw = Math.max(...r.lines.map((l) => l.length)) * STEP_CH
       out.push(`<g class="${cls}" data-step="${r.i}" tabindex="-1" aria-label="${esc(r.lines.join(' '))}">
         <title>${esc(chg ? `${r.full} (${chg})` : r.full)}</title>${chg ? `<rect class="chg-row" x="${-pad / 2}" y="${r1(r.y)}" width="${r1(view.W + pad)}" height="${r1(r.h)}" rx="4"/><rect class="chg" x="${-pad / 2}" y="${r1(r.y)}" width="3" height="${r1(r.h)}"/>` : ''}<rect class="hit-row" x="${-pad / 2}" y="${r1(r.y)}" width="${r1(view.W + pad)}" height="${r1(r.h)}"/>
         <rect class="plate" x="${r1(r.lx - tw / 2 - PLATE)}" y="${r1(ty - 11 - PLATE / 2)}" width="${r1(tw + PLATE * 2)}" height="${r1(r.lines.length * LINE + PLATE)}" rx="4"/>
@@ -3318,7 +3330,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // Opening or closing the panel, or selecting something, can put the diagram elsewhere sideways: it glides
   // there from where it was. Not when the drawing itself changed, as there is nothing to follow then.
   glide(from) {
-    if (!from || from.what !== this.drawn() || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (!from || from.what !== this.drawn() || reducedMotion()) return
     const { svg, hsvg } = this.$
     const by = from.x - (svg.getBoundingClientRect().left - this.getBoundingClientRect().left)
     if (Math.abs(by) < 1) return
@@ -3370,7 +3382,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       ? phase.getBoundingClientRect().bottom - top - (heads + strip - 2)
       : row.getBoundingClientRect().top - top - (heads + ((this.view.phases || []).some((p) => p.at < step) ? strip : 0) + 8)
     if (Math.abs(delta) < 2) return
-    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const smooth = !reducedMotion()
     ;(sc || window).scrollBy({ top: delta, behavior: smooth ? 'smooth' : 'auto' })
   }
 
@@ -3498,20 +3510,16 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const n = N.get(id)
       const lines = (view.sizes.get(id) || {}).lines || nodeSize(n).lines
       const container = n.children.some((c) => this.shown(c))
-      let cls = 'node'
-      if (container) cls += ' container'
-      if (this.isExternal(n)) cls += ' external'
-      else if (n.type === 'actor') cls += ' actor'
-      if (sel === id) cls += ' selected'
-      else if (opened) cls += inside(id) ? '' : ' outside'
-      else if (sel && !neighbours.has(id)) cls += ' dim'
-      const nd = this.dNode(id)
-      if (nd) cls += ` d-${nd}`
-      else if (this.marked()) cls += ' d-same'
-      if (focus && !focus.nodes.has(id)) cls += ' away'
+      const away = !!focus && !focus.nodes.has(id)
       // A container opens in place on click (its stacked box says it has parts).
-      const label = (container ? `${n.name}, ${n.children.length} parts, open here` : n.name) + (nd ? `, ${DIFF_WORDS[nd]}` : '')
-      out.push(`<g class="${cls}" data-id="${esc(id)}" tabindex="0" role="button" aria-label="${esc(label)}"${container ? ' aria-expanded="false"' : ''}>${shape(n, b, container, this.m.brokers.has(id))}${text(n, b, lines)}${nd && !(focus && !focus.nodes.has(id)) ? badge(nd, b) : ''}</g>`)
+      out.push(this.nodeMarkup(n, b, lines, {
+        cls: [container && 'container', sel === id ? 'selected' : opened ? !inside(id) && 'outside' : sel && !neighbours.has(id) && 'dim', away && 'away'],
+        change: this.dNode(id),
+        attrs: ` tabindex="0" role="button"${container ? ' aria-expanded="false"' : ''}`,
+        label: container ? `${n.name}, ${n.children.length} parts, open here` : n.name,
+        stacked: container,
+        badged: !away
+      }))
     }
 
     if (!view.ids.length) {
@@ -3526,6 +3534,15 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.svg.innerHTML = out.join('')
     this.light()
     this.fade(before)
+  }
+
+  // A box on the map or at the head of a lifeline, with how it changed marked on it. `cls` holds the classes
+  // only that view gives it; the falsy ones are left out.
+  nodeMarkup(n, b, lines, { cls, change, attrs, label, title, stacked, badged = true }) {
+    const kind = this.isExternal(n) ? 'external' : n.type === 'actor' && 'actor'
+    const all = ['node', kind, ...cls, change ? `d-${change}` : this.marked() && 'd-same'].filter(Boolean).join(' ')
+    const name = label + (change ? `, ${DIFF_WORDS[change]}` : '')
+    return `<g class="${all}" data-id="${esc(n.id)}"${attrs} aria-label="${esc(name)}">${title ? `<title>${esc(title)}</title>` : ''}${shape(n, b, stacked, this.m.brokers.has(n.id))}${text(n, b, lines)}${change && badged ? badge(change, b) : ''}</g>`
   }
 
   // The names at the two ends of an arrow on the map: "A → B", or "A ⇄ B" when it runs both ways.
@@ -3566,7 +3583,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return out
   }
   fade(before) {
-    if (!before.size || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (!before.size || reducedMotion()) return
     for (const [k, to] of this.looks()) {
       const from = before.get(k)
       if (!from || (from.opacity === to.opacity && from.stroke === to.stroke)) continue
@@ -3826,7 +3843,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
   // Slides a panel in that has just opened beside the diagram.
   openPanel(wasDocked) {
-    if (wasDocked || !this.docked() || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (wasDocked || !this.docked() || reducedMotion()) return
     const p = this.$.panel
     const { body } = this.$
     body.style.setProperty('--_in', `${p.offsetWidth + 16}px`)
@@ -3844,7 +3861,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (p.contains(this.shadowRoot.activeElement)) this.shadowRoot.activeElement.blur()
     this.$.resize.hidden = true
     this.$.body.classList.remove('docked')
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return this.endSlide(true)
+    if (reducedMotion()) return this.endSlide(true)
     this.$.body.classList.add('leaving')
     p.classList.add('leaving')
     p.style.width = `${w}px`
@@ -3878,7 +3895,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const st = flow.steps[this.s.step]
     // Headed by the step's number, so the panel names the step it describes; its label and its two ends
     // are already on screen (the highlighted row and lifeline heads), so the rest says only what they leave out.
-    const parts = [`<div class="phead"><h3>Step ${st.num}</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">${CROSS}</button></div>`]
+    const parts = [cardHead(`Step ${st.num}`, 'hide-details')]
     const account = st.detail.split(/\n\s*\n/).filter((x) => x.trim()).map((para) => `<p>${inlineCode(para)}</p>`).join('')
     if (account) parts.push(`<section class="sect">${account}</section>`)
     if (!hasDetails(st)) parts.push(`<section class="sect"><p class="muted">No details for this step.</p></section>`)
@@ -3957,8 +3974,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   docHref(doc) {
     if (!doc) return null
     if (/^https?:\/\//.test(doc)) return doc
-    const repo = String(this.m.meta.repository || '').replace(/\/$/, '')
-    if (!/^https?:\/\//.test(repo)) return null
+    const repo = repoUrl(this.m.meta)
+    if (!repo) return null
     const [path, anchor] = doc.replace(/^\.\//, '').split('#')
     const ref = this.m.meta['generated-from'] || 'HEAD'
     return `${repo}/blob/${encodeURIComponent(ref)}/${path.split('/').map(encodeURIComponent).join('/')}${anchor ? '#' + anchor : ''}`
@@ -3969,9 +3986,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // A commit of the range as a link, with its pull request when its subject names one.
   commitLink(hash) {
     const c = (this.file.commits || {})[hash] || {}
-    const repo = String(metaOf(this.file.now).repository || '').replace(/\/$/, '')
-    const web = /^https?:\/\//.test(repo)
-    const a = (path, text) => (web ? `<a href="${esc(`${repo}/${path}`)}" target="_blank" rel="noopener"${c.subject ? ` title="${esc(c.subject)}"` : ''}>${esc(text)}</a>` : `<span title="${esc(c.subject || '')}">${esc(text)}</span>`)
+    const repo = repoUrl(metaOf(this.file.now))
+    const a = (path, text) => (repo ? `<a href="${esc(`${repo}/${path}`)}" target="_blank" rel="noopener"${c.subject ? ` title="${esc(c.subject)}"` : ''}>${esc(text)}</a>` : `<span title="${esc(c.subject || '')}">${esc(text)}</span>`)
     return c.pr ? a(`pull/${c.pr}`, `#${c.pr}`) : a(`commit/${hash}`, hash.slice(0, 7))
   }
   stopLinks(st) {
@@ -3990,11 +4006,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   changesPanel() {
     const { cmp, file, stops } = this
     const s = this.s
-    const parts = [`<div class="phead"><h3>All changes</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">${CROSS}</button></div>`]
+    const parts = [cardHead('All changes', 'hide-details')]
     if (!stops.length) parts.push(`<p>The architecture is the same at both points.</p>`)
     else parts.push(`<ol class="stops">${stops.map((st, i) => `<li><button type="button" data-act="stop" data-id="${i}" aria-pressed="${s.spot === i}">${leadOf(st.text)}</button>${this.stopLinks(st)}</li>`).join('')}</ol>`)
     const flows = [...cmp.flows].filter(([, c]) => c.status !== 'reworded')
-    if (flows.length) parts.push(`<h4>Flows</h4><ul class="plain">${flows.map(([id, c]) => `<li><span class="dchip ${c.status}">${c.status}</span><a href="#" data-act="flow" data-id="${esc(id)}">${esc(this.flowName(id))}</a> <span class="muted">${esc(stepCount(c))}</span></li>`).join('')}</ul>`)
+    if (flows.length) parts.push(`<h4>Flows</h4><ul class="plain">${flows.map(([id, c]) => `<li>${statusChip(c.status)}<a href="#" data-act="flow" data-id="${esc(id)}">${esc(this.flowName(id))}</a> <span class="muted">${esc(stepCount(c))}</span></li>`).join('')}</ul>`)
     const n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`
     const off = Object.entries(file.unplaced || {}).sort((a, b) => b[1] - a[1])
     if (off.length) {
@@ -4008,8 +4024,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // What happened to a part, at the top of its card, with the old value of each fact that changed.
   diffNote(id) {
     const m = this.marks.nodes.get(id)
-    if (!m) return this.dInside().has(id) ? `<p><span class="dchip changed">changes inside</span></p>` : ''
-    return `<p><span class="dchip ${m.status}">${m.status}</span></p>${this.factRows(m.what)}`
+    if (!m) return this.dInside().has(id) ? `<p>${statusChip('changed', 'changes inside')}</p>` : ''
+    return `<p>${statusChip(m.status)}</p>${this.factRows(m.what)}`
   }
   factRows(what) {
     const rows = what.filter((w) => w.field !== 'steps')
@@ -4031,7 +4047,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const s = this.s
     const edge = !s.flow && !s.node && s.edge && view.strands && view.strands.find((x) => x.key === s.edge)
     const key = s.flow ? null : s.node && this.m.N.has(s.node) ? `node ${s.node}` : edge ? `edge ${s.edge}` : null
-    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const still = reducedMotion()
     if (!key) {
       const shown = this._cardKey
       this._cardKey = this._cardHtml = null
@@ -4094,7 +4110,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const H = card.offsetHeight
     card.style.setProperty('--_head', `${card.querySelector('.phead').offsetHeight}px`)
     const GAP = 12
-    const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi))
     const maxX = st.right - o.left - W - 4
     // The part of the map in the window, below a pinned toolbar.
     const top = Math.max(0, -o.top + 8)
@@ -4105,7 +4120,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (!keep || !this._side) {
       const ends = s.node ? [s.node] : this.view.strands.filter((t) => t.key === s.edge).flatMap((t) => t.links.flatMap((l) => [l.a, l.b]))
       const near = new Set(this.view.links.flatMap((l) => (ends.includes(l.a) || ends.includes(l.b) ? [l.a, l.b] : [])))
-      const over = (cx, cy, b) => Math.max(0, Math.min(cx + W, b.x + b.w) - Math.max(cx, b.x)) * Math.max(0, Math.min(cy + H, b.y + b.h) - Math.max(cy, b.y))
+      const over = (x, y, b) => overlapArea({ x, y, w: W, h: H }, b)
       const boxes = [...svg.querySelectorAll('.node')].filter((e) => e.dataset.id !== s.node).map((e) => [rel(e.querySelector('.shape').getBoundingClientRect()), ends.includes(e.dataset.id) ? 12 : near.has(e.dataset.id) ? 4 : 1])
       const cost = ([cx, cy]) => {
         const put = clamp(cx, 4, maxX)
@@ -4150,7 +4165,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
   nodeCard(n) {
     const { N, edges } = this.m
-    const parts = [`<div class="phead"><h3>${esc(n.name)}<span class="chip">${esc(this.kindLabel(n))}</span></h3><button type="button" class="close" data-act="close" aria-label="Close">${CROSS}</button></div>`]
+    const parts = [cardHead(`${esc(n.name)}<span class="chip">${esc(this.kindLabel(n))}</span>`)]
     if (this.marked()) parts.push(this.diffNote(n.id))
     if (n.meta['category-group']) {
       // A category group has no connections of its own: list its services, each with who calls it.
@@ -4167,13 +4182,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const detailed = n.details['detailed-architecture']
     if (detailed) parts.push(`<p><a href="${esc(detailed)}">Open its architecture</a></p>`)
     const ifaces = n.interfaces.map((i) => {
-      const bits = [i.port && `port ${i.port}`, i.host, i.url].filter(Boolean).join(', ')
-      return `<li>${esc(bits || i['unique-id'])}${i.description ? ` <span class="muted">${esc(i.description)}</span>` : ''}</li>`
+      return `<li>${esc(ifaceText(i))}${i.description ? ` <span class="muted">${esc(i.description)}</span>` : ''}</li>`
     })
     const link = (e, id) => {
       const proto = protocolLabel([e])
       const c = this.marked() && this.marks.edges.get(e.id)
-      return `<li>${c && c.status ? `<span class="dchip ${c.status}">${c.status}</span>` : ''}<a href="#" data-act="select" data-id="${esc(id)}">${esc(N.get(id).name)}</a>${proto ? ` <span class="muted">${esc(proto)}</span>` : ''}${e.desc ? `<br><span class="muted">${esc(e.desc)}</span>` : ''}</li>`
+      return `<li>${c && c.status ? statusChip(c.status) : ''}<a href="#" data-act="select" data-id="${esc(id)}">${esc(N.get(id).name)}</a>${proto ? ` <span class="muted">${esc(proto)}</span>` : ''}${e.desc ? `<br><span class="muted">${esc(e.desc)}</span>` : ''}</li>`
     }
     const seen = (e) => !this.cmp || !this.edgeGone(e)
     const callers = edges.filter((e) => e.dst === n.id && seen(e)).map((e) => link(e, e.src))
@@ -4185,7 +4199,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
   sourceLinks(n) {
     const sources = Array.isArray(n.meta.sources) ? n.meta.sources : []
-    const repo = String(this.m.meta.repository || '').replace(/\/$/, '')
+    const repo = repoUrl(this.m.meta)
+    if (!repo) return []
     // The files of a part that is gone are only there at the old commit.
     const old = this.cmp && (this.marks.nodes.get(n.id) || {}).side === 'then' && this.file.from && this.file.from.commit
     const ref = old || this.m.meta['generated-from'] || 'HEAD'
@@ -4193,9 +4208,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const clean = String(src).replace(/^\.\//, '')
       const head = clean.split(/[*?[]/)[0]
       const dir = (head === clean ? clean : head.slice(0, head.lastIndexOf('/') + 1)).replace(/\/$/, '')
-      const href = /^https?:\/\//.test(repo) ? `${repo}/tree/${encodeURIComponent(ref)}/${dir.split('/').map(encodeURIComponent).join('/')}` : null
+      const href = `${repo}/tree/${encodeURIComponent(ref)}/${dir.split('/').map(encodeURIComponent).join('/')}`
       return { text: clean, href }
-    }).filter((l) => l.href)
+    })
   }
 
   // An arrow's connections, one entry each: who to whom, what for, over which protocol. What they all share,
@@ -4213,14 +4228,14 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         const w = what.find((x) => x.field === field)
         return w ? changeText(w) : esc(now)
       }
-      return { who: fact('ends', ends(e)), moved: what.some((w) => w.field === 'ends'), proto: fact('protocol', protocolLabel([e])), chip: c.status ? `<span class="dchip ${c.status}">${c.status}</span>` : '', desc: esc(e.desc || 'No description') }
+      return { who: fact('ends', ends(e)), moved: what.some((w) => w.field === 'ends'), proto: fact('protocol', protocolLabel([e])), chip: c.status ? statusChip(c.status) : '', desc: esc(e.desc || 'No description') }
     })
     const shared = (k) => (items.every((i) => i[k] === items[0][k]) ? items[0][k] : '')
     const proto = shared('proto')
     const chip = shared('chip')
     // The names are only repeated where they say more than the title, or have a mark to carry.
     const named = all.some((e) => ends(e) !== title) || items.some((i) => i.moved || (i.chip && !chip))
-    const parts = [`<div class="phead"><h3>${esc(title)}</h3><button type="button" class="close" data-act="close" aria-label="Close">${CROSS}</button></div>`]
+    const parts = [cardHead(esc(title))]
     if (proto || chip) parts.push(`<p class="shared">${chip}${proto}</p>`)
     parts.push(`<ul class="entries">`)
     for (const i of items.slice(0, 20)) {
@@ -4305,11 +4320,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const s = this.s
     if (t.dataset.act === 'close') s.node = s.edge = null
     else if (t.dataset.act === 'hide-details') s[s.flow ? 'stepDetails' : 'details'] = false
-    else if (t.dataset.act === 'flow') {
-      s.flow = t.dataset.id
-      s.step = 0
-      s.node = s.edge = null
-    } else if (t.dataset.act === 'select') {
+    else if (t.dataset.act === 'flow') this.openFlow(t.dataset.id)
+    else if (t.dataset.act === 'select') {
       const id = t.dataset.id
       this.reveal(id)
       s.spot = null
@@ -4399,17 +4411,14 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       this._tipFor = el
       return
     }
-    const gap = 8
-    const vw = document.documentElement.clientWidth || window.innerWidth
-    const vh = document.documentElement.clientHeight || window.innerHeight
+    const { vw, vh } = windowSize()
     const w = tip.offsetWidth
     const h = tip.offsetHeight
     let x = e.clientX + 12
     let y = e.clientY + 16
-    if (x + w > vw - gap) x = e.clientX - 12 - w
-    if (y + h > vh - gap) y = e.clientY - 12 - h
-    x = Math.max(gap, Math.min(x, vw - gap - w))
-    y = Math.max(gap, Math.min(y, vh - gap - h))
+    if (x + w > vw - TIP_GAP) x = e.clientX - 12 - w
+    if (y + h > vh - TIP_GAP) y = e.clientY - 12 - h
+    ;[x, y] = clampToWindow(x, y, w, h)
     tip.style.left = `${Math.round(x)}px`
     tip.style.top = `${Math.round(y)}px`
   }
@@ -4433,10 +4442,13 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       })
     })
     const pts = lines.flat()
-    const boxes = [...svg.querySelectorAll('.node')].map((n) => ({ r: n.getBoundingClientRect(), k: n === el ? 8 : joined.has(n.dataset.id) ? 3 : 1 }))
+    const boxes = [...svg.querySelectorAll('.node')].map((n) => {
+      const r = n.getBoundingClientRect()
+      return { b: { x: r.left, y: r.top, w: r.width, h: r.height }, k: n === el ? 8 : joined.has(n.dataset.id) ? 3 : 1 }
+    })
     const w = tip.offsetWidth
     const h = tip.offsetHeight
-    const gap = 8
+    const gap = TIP_GAP
     const own = el.getBoundingClientRect()
     const spots = []
     const outside = (r) => spots.push([r.left, r.bottom + gap], [r.right - w, r.bottom + gap], [r.left, r.top - gap - h], [r.right - w, r.top - gap - h])
@@ -4465,24 +4477,27 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       }
     }
     const [cx, cy] = at || [(own.left + own.right) / 2, (own.top + own.bottom) / 2]
-    const vw = document.documentElement.clientWidth || window.innerWidth
-    const vh = document.documentElement.clientHeight || window.innerHeight
     let best = null
     for (const [x0, y0] of spots) {
-      const x = Math.max(gap, Math.min(x0, vw - gap - w))
-      const y = Math.max(gap, Math.min(y0, vh - gap - h))
+      const [x, y] = clampToWindow(x0, y0, w, h)
       let cost = Math.hypot(x + w / 2 - cx, y + h / 2 - cy) / 100
       for (const [px, py] of pts) if (px > x - 4 && px < x + w + 4 && py > y - 4 && py < y + h + 4) cost += 60
-      for (const { r, k } of boxes) {
-        const over = Math.max(0, Math.min(x + w, r.right) - Math.max(x, r.left)) * Math.max(0, Math.min(y + h, r.bottom) - Math.max(y, r.top))
-        cost += (over / 100) * k
-      }
+      for (const { b, k } of boxes) cost += (overlapArea({ x, y, w, h }, b) / 100) * k
       if (!best || cost < best.cost) best = { x, y, cost }
     }
     tip.style.left = `${Math.round(best.x)}px`
     tip.style.top = `${Math.round(best.y)}px`
   }
 }
+
+// The heading of a card or a panel (`title` is HTML), with the button that closes it.
+function cardHead(title, act = 'close') {
+  const name = act === 'close' ? 'aria-label="Close"' : 'aria-label="Hide details" title="Hide details"'
+  return `<div class="phead"><h3>${title}</h3><button type="button" class="close" data-act="${act}" ${name}>${CROSS}</button></div>`
+}
+
+// What happened to a part, a connection or a flow: added, changed or removed, each in its own colour.
+const statusChip = (status, text = status) => `<span class="dchip ${status}">${text}</span>`
 
 // A fact's old value and its new one, or the only one there is.
 function changeText(w) {

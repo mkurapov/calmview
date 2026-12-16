@@ -20,6 +20,7 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { themeToCss } from './lib/theme.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const viewerPath = join(here, '..', 'viewer', 'calmview.js')
@@ -91,19 +92,7 @@ if (audience) {
 const viewer = readFileSync(viewerPath, 'utf8')
 if (/<\/script/i.test(viewer)) fail('viewer source contains "</script" and cannot be inlined')
 
-const tokenName = (k) => (k.startsWith('--') ? k : `--calmview-${k}`)
-const cssValue = (v) => String(v).replace(/[;{}<>]/g, '')
-const decls = (obj) =>
-  Object.entries(obj || {})
-    .filter(([k, v]) => k !== 'dark' && (typeof v === 'string' || typeof v === 'number'))
-    .map(([k, v]) => `${tokenName(k)}: ${cssValue(v)};`)
-    .join(' ')
-let themeCss = ''
-if (themeFile) {
-  const theme = readJson(themeFile, 'theme')
-  themeCss = `calmview-map { ${decls(theme)} }`
-  if (theme.dark) themeCss += ` calmview-map[data-theme='dark'] { ${decls(theme.dark)} }`
-}
+const themeCss = themeFile ? themeToCss(readJson(themeFile, 'theme')) : ''
 
 const day = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 const title =
