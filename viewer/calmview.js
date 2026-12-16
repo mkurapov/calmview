@@ -1591,8 +1591,14 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 :is(.panel, .card) :is(ul, ol) { margin: 0; padding-left: 18px; }
 :is(.panel, .card) li { margin: 2px 0; }
 :is(.panel, .card) p code { font: calc(12px + var(--_up, 0px)) ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--_grey); border-radius: 4px; padding: 0 3px; }
-.msg { border-top: 1px solid var(--_border); margin-top: 12px; }
-.msg h4 { margin-top: 10px; }
+/* A step's details are laid out like the list of changes: sections from edge to edge with a line between them,
+   the step's own account first, then each message. */
+.steps .sect { margin: 0 -16px; padding: 14px 16px; border-top: 1px solid var(--_border); }
+.steps .phead + .sect { border-top: 0; }
+:host(.narrow) .steps .sect { margin: 0; padding-left: 0; padding-right: 0; }
+.steps .sect h4 { margin: 0 0 4px; }
+.steps .sect > :last-child { margin-bottom: 0; }
+.msg > p:not(.msg-meta) { color: var(--_muted); }
 .msg-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .msg-meta .chip { margin: 0; }
 .msg-meta a { color: var(--_accent); font-size: calc(12.5px + var(--_up, 0px)); }
@@ -1856,7 +1862,7 @@ button:disabled { opacity: .4; cursor: default; }
 /* The list of changes: rows with a line between them, each led by its first sentence. The button covers its whole
    row, under the links, so the row is one target. */
 .panel.list .pin { height: var(--_list-h, auto); }
-.panel.list .phead { padding-bottom: 12px; margin-bottom: 0; border-bottom: 1px solid var(--_border); }
+.panel:is(.list, .steps) .phead { padding-bottom: 12px; margin-bottom: 0; border-bottom: 1px solid var(--_border); }
 .panel .stops { list-style: none; margin: 0; padding: 0; } .panel .stops li:first-child { border-top: 0; }
 .panel .stops li { position: relative; margin: 0 -16px; padding: 14px 16px; border-top: 1px solid var(--_border); }
 .panel .stops li:has(button:hover) { background: var(--_grey); } .panel .stops li:has(button[aria-pressed='true']) { background: var(--_tint); }
@@ -3966,11 +3972,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // Headed by the step's number, so the panel names the step it describes; its label and its two ends
     // are already on screen (the highlighted row and lifeline heads), so the rest says only what they leave out.
     const parts = [`<div class="phead"><h3>Step ${st.num}</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">${CROSS}</button></div>`]
-    for (const para of st.detail.split(/\n\s*\n/).filter((x) => x.trim())) parts.push(`<p>${inlineCode(para)}</p>`)
-    if (!hasDetails(st)) parts.push(`<p class="muted">No details for this step.</p>`)
+    const account = st.detail.split(/\n\s*\n/).filter((x) => x.trim()).map((para) => `<p>${inlineCode(para)}</p>`).join('')
+    if (account) parts.push(`<section class="sect">${account}</section>`)
+    if (!hasDetails(st)) parts.push(`<section class="sect"><p class="muted">No details for this step.</p></section>`)
     for (const msg of st.messages) {
       const href = this.docHref(msg.doc)
-      parts.push(`<section class="msg"><h4>${esc(msg.name)}</h4>`)
+      parts.push(`<section class="sect msg"><h4>${esc(msg.name)}</h4>`)
       if (msg.format || href) parts.push(`<p class="msg-meta">${msg.format ? `<span class="chip">${esc(msg.format)}</span>` : ''}${href ? `<a href="${esc(href)}" target="_blank" rel="noopener">Definition</a>` : ''}</p>`)
       if (msg.description) parts.push(`<p>${esc(msg.description)}</p>`)
       if (msg.example !== undefined) parts.push(`<pre class="code"><code>${codeBlock(msg.example)}</code></pre>`)
