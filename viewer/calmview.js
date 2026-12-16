@@ -1475,7 +1475,7 @@ a { color: var(--_accent); }
 :is(.bar, .seqnav) :is(button, select):hover:not(:disabled) { border-color: var(--_border); background-color: var(--_grey); }
 :host(:not(.seq)) .pick :is(select, .start), :host(:not(.seq)) .pick :is(select, .start):hover:not(:disabled), .seqnav [data-go='__next'], .seqnav [data-go='__next']:hover:not(:disabled) { border-color: var(--_edge); }
 :host(:not(.seq)) .pick :is(select, .start) { font-weight: 600; }
-/* The title (Overview, or the open flow's name) takes what the controls leave and wraps its own text. */
+/* The title (the architecture's name, or the open flow's name) takes what the controls leave and wraps its own text. */
 .title { flex: 1 1 0; min-width: 0; min-height: var(--_title-h, 0px); align-content: center; font-size: var(--_title-fs); line-height: 1.2; }
 .title .here { font-weight: 600; }
 .flow { flex: none; display: flex; align-items: center; gap: 20px; margin-left: auto; }
@@ -2166,13 +2166,16 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.classList.remove('changes') // which hides both, and they are measured for the flows
     const tallest = (el, texts) => Math.max(...texts.map((t) => ((el.textContent = t), el.getBoundingClientRect().height)))
     const about = tallest(ctx, [this.m.desc, ...this.m.flows.map((f) => f.desc)].map((d) => firstSentence(d, 220)))
-    // A flow's title has the step buttons beside it.
-    if (!seqnav.innerHTML) seqnav.innerHTML = stepButtons('1 / 10')
-    seqnav.hidden = false
     const span = document.createElement('span')
     title.replaceChildren(span)
     span.className = 'here'
-    const name = Math.max(...this.m.flows.map((f) => ((span.textContent = f.name), title.getBoundingClientRect().height)))
+    const titleHeight = (text) => ((span.textContent = text), title.getBoundingClientRect().height)
+    seqnav.hidden = true
+    const mapName = titleHeight(this.m.name)
+    // A flow's title has the step buttons beside it.
+    if (!seqnav.innerHTML) seqnav.innerHTML = stepButtons('1 / 10')
+    seqnav.hidden = false
+    const name = Math.max(mapName, ...this.m.flows.map((f) => titleHeight(f.name)))
     title.innerHTML = was.title
     ctx.textContent = was.ctx
     seqnav.hidden = was.nav
@@ -3489,7 +3492,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       this.$.ctx.textContent = firstSentence(flow.desc, 220)
       return
     }
-    this.$.title.innerHTML = `<span class="here">Overview</span>`
+    this.$.title.innerHTML = `<span class="here">${esc(this.m.name)}</span>`
     this.$.ctx.textContent = firstSentence(this.m.desc, 220)
   }
 
