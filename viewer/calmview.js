@@ -1770,7 +1770,7 @@ button:disabled { opacity: .4; cursor: default; }
 :is(.node, .dbadge, .rest, .frame):is(.d-removed, .removed) { --_mark: var(--_del); }
 .node:is(.d-added, .d-changed, .d-removed, .d-inside) .shape { fill: color-mix(in srgb, var(--_mark) 17%, var(--_surface)); stroke: transparent; stroke-width: 1.5; }
 .node:is(.d-added, .d-changed, .d-removed, .d-inside) :is(.stack, .cap) { --_under: color-mix(in srgb, var(--_mark) 34%, var(--_surface)); }
-.node:is(.d-added, .d-changed, .d-removed, .d-inside).container .shape { stroke: color-mix(in srgb, var(--_mark) 40%, var(--_surface)); stroke-width: 1.25; }
+.node:is(.d-added, .d-changed, .d-removed, .d-inside):is(.container, .squashed) .shape { stroke: color-mix(in srgb, var(--_mark) 40%, var(--_surface)); stroke-width: 1.25; }
 .node.d-removed .shape { fill: color-mix(in srgb, var(--_mark) 11%, var(--_surface)); }
 .node.d-removed :is(.stack, .cap) { --_under: color-mix(in srgb, var(--_mark) 24%, var(--_surface)); }
 .node:is(.d-added, .d-changed, .d-removed, .d-inside):is(:hover, .selected, .active) .shape { stroke: var(--_mark); }
@@ -2562,13 +2562,13 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   marked() {
     return !!this.cmp && this.changesOn()
   }
-  // The part's own change only (the sequence view marks just these): added, removed or changed.
+  // The part's own change only (all an unsquashed lifeline in the sequence view marks): added, removed or changed.
   dOwn(id) {
     if (!this.marked()) return null
     const m = this.marks.nodes.get(id)
     return (m && m.status) || null
   }
-  // The map also marks closed containers with a change somewhere inside.
+  // Closed containers on the map and squashed ones in the sequence view also mark a change somewhere inside.
   dNode(id) {
     return this.dOwn(id) || (this.marked() && !this.focused() && this.dInside().has(id) ? 'inside' : null)
   }
@@ -3180,7 +3180,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const squashed = view.squashed.has(id)
       if (squashed) cls += ' squashed'
       if (active && (active.from === id || active.to === id)) cls += ' active'
-      const nd = this.dOwn(id)
+      const nd = squashed ? this.dNode(id) : this.dOwn(id)
       if (nd) cls += ` d-${nd}`
       else if (this.marked()) cls += ' d-same'
       // A squashed container's head is drawn as a stack, and clicking it opens the band again.
