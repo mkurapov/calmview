@@ -1610,11 +1610,9 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .muted { color: var(--_muted); }
 .phead { position: sticky; top: -12px; z-index: 2; display: flex; align-items: flex-start; gap: 8px; margin: -12px -16px 4px; padding: 12px 16px 4px; background: var(--_surface); }
 :host(.narrow) .panel .phead { position: static; margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }
-/* A docked step's details start level with the lifeline heads beside them, below the part of the panel that
-   comes up to the toolbar. */
+/* A docked step's title has the same space around it as the list of changes'. */
 :host(:not(.narrow)) .steps .pin { padding-top: 0; }
-:host(:not(.narrow)) .steps .phead { top: 0; margin-top: 0; padding: calc(4px + var(--_lift, 0px)) 16px 8px; align-items: center; }
-:host(:not(.narrow)) .steps .phead h3 { margin: 0; }
+:host(:not(.narrow)) .steps .phead { top: 0; margin-top: 0; padding: 12px 16px; }
 .phead h3 { flex: 1 1 auto; min-width: 0; line-height: 22px; } /* whole pixels, so the cross beside it is sharp */
 .phead h3 .chip { display: block; width: fit-content; margin: 4px 0 0; font-weight: 400; }
 .close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -8px -4px 0; border: 0; border-radius: 10px; padding: 0; background: none; color: var(--_muted); }
