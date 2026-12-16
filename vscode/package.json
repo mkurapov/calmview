@@ -1,0 +1,67 @@
+{
+  "name": "calmview",
+  "displayName": "Calmview",
+  "description": "Preview FINOS CALM architecture models next to the code: an interactive map, flows step by step, and checks in the Problems panel.",
+  "version": "0.1.0",
+  "publisher": "mkurapov",
+  "repository": { "type": "git", "url": "https://github.com/mkurapov/calmview.git", "directory": "vscode" },
+  "engines": { "vscode": "^1.100.0" },
+  "categories": ["Visualization", "Linters"],
+  "keywords": ["architecture", "CALM", "FINOS", "diagram", "C4"],
+  "type": "module",
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:json"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": { "supported": "limited", "description": "Source paths are not checked in the Problems panel." }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "vscode:prepublish": "node build.mjs",
+    "package": "npx @vscode/vsce package --no-dependencies --skip-license"
+  },
+  "contributes": {
+    "commands": [
+      { "command": "calmview.openPreview", "title": "Open Preview", "category": "Calmview", "icon": "$(open-preview)" },
+      { "command": "calmview.openPreviewToSide", "title": "Open Preview to the Side", "category": "Calmview", "icon": "$(open-preview)" },
+      { "command": "calmview.showInPreview", "title": "Show in Preview", "category": "Calmview" },
+      { "command": "calmview.revealInModel", "title": "Reveal in Model", "category": "Calmview" },
+      { "command": "calmview.copyLink", "title": "Copy Link to This View", "category": "Calmview" }
+    ],
+    "customEditors": [
+      {
+        "viewType": "calmview.preview",
+        "displayName": "Calmview",
+        "priority": "option",
+        "selector": [{ "filenamePattern": "*.architecture.json" }, { "filenamePattern": "*.changes.json" }]
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "calmview.openPreview", "when": "resourceFilename =~ /\\.(architecture|changes)\\.json$/" },
+        { "command": "calmview.openPreviewToSide", "when": "resourceFilename =~ /\\.(architecture|changes)\\.json$/" },
+        { "command": "calmview.showInPreview", "when": "editorTextFocus && resourceFilename =~ /\\.architecture\\.json$/" },
+        { "command": "calmview.revealInModel", "when": "activeCustomEditorId == calmview.preview && resourceFilename =~ /\\.architecture\\.json$/" },
+        { "command": "calmview.copyLink", "when": "activeCustomEditorId == calmview.preview" }
+      ],
+      "editor/title": [
+        {
+          "command": "calmview.openPreviewToSide",
+          "alt": "calmview.openPreview",
+          "when": "resourceFilename =~ /\\.(architecture|changes)\\.json$/ && activeCustomEditorId != calmview.preview",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        { "command": "calmview.openPreview", "when": "resourceFilename =~ /\\.(architecture|changes)\\.json$/", "group": "navigation@90" }
+      ],
+      "editor/context": [
+        { "command": "calmview.showInPreview", "when": "resourceFilename =~ /\\.architecture\\.json$/", "group": "navigation@90" }
+      ],
+      "webview/context": [
+        { "command": "calmview.revealInModel", "when": "webviewId == calmview.preview && calmviewSelected", "group": "calmview@1" },
+        { "command": "calmview.copyLink", "when": "webviewId == calmview.preview", "group": "calmview@2" }
+      ]
+    }
+  }
+}

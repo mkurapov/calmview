@@ -1,0 +1,23 @@
+/* VS Code's colours and font as the viewer's design tokens. One a theme leaves out falls back to the viewer's own. */
+body { padding: 0 12px 16px; }
+calmview-map {
+  --calmview-font: var(--vscode-font-family);
+  --calmview-fg: var(--vscode-editor-foreground);
+  --calmview-muted: var(--vscode-descriptionForeground);
+  --calmview-bg: var(--vscode-editor-background);
+  --calmview-surface: var(--vscode-editor-background);
+  --calmview-border: var(--vscode-contrastBorder, var(--vscode-widget-border, var(--vscode-panel-border)));
+  --calmview-accent: var(--vscode-textLink-foreground);
+}
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) calmview-map {
+  --calmview-muted: var(--vscode-editor-foreground);
+  --calmview-edge: var(--vscode-editor-foreground);
+}
+calmview-map:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+#banner {
+  position: sticky; top: 0; z-index: 20; margin: 0 -12px; padding: 6px 20px;
+  color: var(--vscode-inputValidation-errorForeground, var(--vscode-editor-foreground));
+  background: var(--vscode-inputValidation-errorBackground, var(--vscode-editor-background));
+  border-bottom: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground));
+}
+#banner[hidden] { display: none; }

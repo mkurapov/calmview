@@ -4,3 +4,7 @@ examples/
 out/
 .claude/
 .claude-plugin/
+# Copied in by vscode/build.mjs
+vscode/media/calmview.js
+vscode/shared/
+vscode/*.vsix

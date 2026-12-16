@@ -60,6 +60,16 @@ node scripts/render.mjs system.changes.json -o changes.html
 
 The page shows the changes two ways: a walkthrough of one change at a time, or all changes marked on one map. `--diff <tour|all>` pins one. To try them on a made-up shop, run `node dev/fixtures/shop.mjs`, then `node dev/serve.mjs` and pick `shop.changes`.
 
+## Preview in VS Code
+
+The extension in [`vscode/`](vscode/README.md) shows the map next to the JSON, live as you edit, with the validator's findings in the Problems panel. It isn't on the Marketplace yet; build and install it with:
+
+```bash
+cd vscode && npm run package && code --install-extension calmview-0.1.0.vsix
+```
+
+## Embed
+
 Embed in any docs site (Docusaurus, MkDocs, Starlight, VitePress, plain HTML):
 
 ```html
@@ -79,6 +89,8 @@ Add `pin-steps` to keep the toolbar, lifeline heads and current phase pinned whi
 | `skills/render/` | Render skill |
 | `scripts/render.mjs` | Renders a model to a page or a component |
 | `scripts/changes.mjs` | Compares two models and the commits between them |
+| `scripts/lib/check.mjs` | The validator's checks, shared with the VS Code extension |
+| `vscode/` | The VS Code extension |
 | `viewer/calmview.js` | The `<calmview-map>` web component, no dependencies |
 | `dev/serve.mjs` | Live preview of any models (`node dev/serve.mjs [file or dir ...] [--theme t.json]`), reloading on viewer, model or theme changes |
 | `dev/*.test.mjs` | Tests: `node --test dev/*.test.mjs` |

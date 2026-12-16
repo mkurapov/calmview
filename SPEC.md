@@ -61,8 +61,9 @@ The plugin is called **Calmview**: a calm, simple view of how a system fits toge
 | `scripts/render.mjs` | Script | Inlines the model into the viewer and writes one HTML file; `--component` writes the viewer and model for a docs site instead. Takes `--theme`, `--title` and `--audience` |
 | `viewer/calmview.js` | Web component | The drill-down and flow-stepper app, no dependencies |
 | `dev/serve.mjs` | Dev tool | Live preview for working on the viewer: loads it from source and reloads on any change to the viewer or a model |
-| `vscode/` | VS Code extension | Previews `*.architecture.json` files with the same viewer, live as the file changes; published separately (see VS Code extension) |
+| `vscode/` | VS Code extension | Previews `*.architecture.json` and `*.changes.json` files with the same viewer, live as the file changes; published separately (see VS Code extension) |
 | `/calmview:since` | Command | Compares the system at two points in time and renders the changes (see What changed since) |
+| `scripts/lib/check.mjs` | Module | The checks themselves, shared by `check-calm.mjs` and the VS Code extension |
 | `scripts/changes.mjs` | Script | Compares two models by id, with the evidence git has for the time between them |
 
 ## Model scope
@@ -283,26 +284,27 @@ A small VS Code extension that opens the CALM files the skill writes and renders
 
 | Feature | Behaviour |
 | --- | --- |
-| Preview | "CALM: Open Preview" (and "Open Preview to the Side") on any `*.architecture.json`, from the command palette, the editor title bar and the explorer context menu. Also offered as a custom editor ("Open With… › CALM Viewer"), registered with `priority: "option"` so it never replaces the JSON editor or fights the FINOS CALM extension for the file. |
+| Preview | "Calmview: Open Preview" (and "Open Preview to the Side") on any `*.architecture.json` or `*.changes.json`, from the command palette, the editor title bar and the explorer context menu. Also offered as a custom editor ("Open With… › Calmview"), registered with `priority: "option"` so it never replaces the JSON editor or fights the FINOS CALM extension for the file. |
 | Live update | Re-renders on every edit to the document, not only on save, debounced (~300 ms). Invalid JSON keeps the last good drawing with a banner naming the parse error and line. The current view, selection, flow and step survive a re-render when their ids still exist. |
-| Source links | The details panel's source paths open in the workspace instead of on GitHub: a plain path reveals the file or folder in the explorer, a glob opens a quick pick of the matching files. Paths resolve against the folder that holds the model file, falling back to the workspace root. |
-| Model links | A node with `detailed-architecture` pointing at a relative path or workspace file gets an "Open model" action that opens that file in a new preview. URLs and git refs stay plain links until stitching exists. |
+| Source links | The details panel's source paths open in the workspace instead of on GitHub: a file opens, a folder is revealed in the explorer, a glob opens a quick pick of the matching files. Paths resolve against the folder that holds the model file, falling back to the workspace root, then to the repository on the web. |
+| Model links | A node with `detailed-architecture` pointing at a relative path or workspace file has an "Open its architecture" link that opens that file in a new preview. URLs and git refs stay plain links until stitching exists. |
 | Reveal in model | "Reveal in model" in the details panel moves the text cursor to the selected node, relationship or flow in the JSON (found by `unique-id`). The reverse, "Show in preview", selects the element under the cursor. |
-| Theme | Follows the VS Code colour theme: the extension sets the viewer's `theme` attribute from the webview's `vscode-light` / `vscode-dark` / `vscode-high-contrast` body class, and maps `--calmview-*` tokens to `--vscode-*` theme colours (editor font, foreground, background, focus border, link colour). |
+| Theme | Follows the VS Code colour theme: the extension sets the viewer's `theme` attribute from the webview's `vscode-light` / `vscode-dark` / `vscode-high-contrast` body class, and maps `--calmview-*` tokens to `--vscode-*` theme colours (interface font, foreground, background, focus border, link colour). |
 | Audience views | The audience picker works as on the page. A status-bar item shows the active view. |
-| Problems | Runs the same checks as `check-calm.mjs` on open and on change, and reports failures and warnings in the Problems panel, placed on the offending element where it can be found. `open-questions` show as information diagnostics. |
+| Problems | Runs the same checks as `check-calm.mjs` on open and on change, and reports failures and warnings in the Problems panel, placed on the offending element where it can be found. `open-questions` show as information diagnostics. Source paths are only checked when at least one of the model's exists, so a model of code that isn't in the workspace doesn't fill the panel. |
 
 Deep links don't apply inside a webview (there is no URL bar). "Copy Link to This View" in the preview's context menu builds the `#calmview-…` hash for the current state, so a reader can paste it after the published page's URL.
 
 ### How it reuses the viewer
 
 - **One viewer, bundled.** The extension's build copies `viewer/calmview.js` from this repo into its `media/` folder, so it ships the same version the skill renders with. No fork, no second layout.
-- **Model in, no network.** The webview loads the viewer through `asWebviewUri` and sets `el.model` from a `postMessage` with the parsed document. The content security policy allows only the extension's own scripts and styles; nothing is fetched.
-- **Host hooks the viewer needs.** Three small additions to the component, useful to any host page too:
-  - a `calmview-source` event, cancelable, fired when a source link is clicked (with the node id and path); the extension handles it and the default (open the repo URL) runs only when not cancelled;
-  - a `calmview-state` event on every view change (view, node, flow, step, audience), with a matching `state` property to restore it, which replaces the URL hash when `deep-links` is off;
-  - a `select(id)` method for "Show in preview".
-- **Checks shared with the validator.** The check logic moves out of `check-calm.mjs` into a module both the script and the extension import, so the CLI and the Problems panel never disagree.
+- **Model in, no network.** The webview loads the viewer through `asWebviewUri` and passes it the parsed document from a `postMessage`. The content security policy allows only the extension's own scripts and styles; nothing is fetched.
+- **Host hooks in the viewer.** Small additions to the component, useful to any host page too (listed at the top of `viewer/calmview.js`):
+  - a `calmview-source` event, cancelable, fired when a source link is clicked (with the node id and path); the extension handles it and the default (open the repo URL) runs only when not cancelled. `calmview-model` does the same for a link to another model file;
+  - a `calmview-state` event on every view change (view, node, flow, step, audience), with a matching `state` property to restore it, which replaces the URL hash when `deep-links` is off. The state is written as the hash is, so it doubles as the copied link;
+  - `swap(model)` for live updates, which keeps the view;
+  - a `select(id, step)` method for "Show in preview", and a `reveal` attribute that adds the "Reveal in model" links. Both use the ids in the file, also where an audience view merges or renumbers things.
+- **Checks shared with the validator.** The check logic lives in `scripts/lib/check.mjs`, which both the script and the extension import, so the CLI and the Problems panel never disagree.
 
 ### Scope
 
@@ -312,7 +314,7 @@ Deep links don't apply inside a webview (there is no URL bar). "Copy Link to Thi
 
 ### Packaging
 
-Lives in this repo as `vscode/`, with its own `package.json` and build. It's published on its own, not inside the Claude Code plugin, because people who only read models (reviewers, other teams) need it without the plugin. The plugin's `calmview:render` skill mentions it when it reports the output path.
+Lives in this repo as `vscode/`, in plain JavaScript with no dependencies. Its build (`vscode/build.mjs`) only copies in the viewer and the checks. It's published on its own, not inside the Claude Code plugin, because people who only read models (reviewers, other teams) need it without the plugin. The plugin's `calmview:render` skill mentions it when it reports the output path.
 
 ## What changed since
 
