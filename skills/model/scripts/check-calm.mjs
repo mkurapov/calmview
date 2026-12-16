@@ -9,16 +9,11 @@
 //   --root     check that every metadata.sources path exists under the repo root
 //   --base     previous version of the file (incremental mode)
 //   --changed  file listing changed paths, one per line (e.g. `git diff --name-only main`);
-//              nodes in --base whose sources match none of them must keep their id
-//
-// A proposal patch (<option>.proposal.json) is applied to its base model (metadata.proposal.base.path,
-// relative to the patch) and the result is checked. Ids the patch expects but the base lacks are
-// errors; a base whose hash differs from metadata.proposal.base.hash is a warning (base drift).
+//              nodes and relationships in --base they don't touch must stay as they were
 import * as fs from 'node:fs'
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { createHash } from 'node:crypto'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { join } from 'node:path'
+import { matches } from '../../../scripts/lib/paths.mjs'
 
 const NODE_TYPES = ['actor', 'ecosystem', 'system', 'service', 'database', 'network', 'ldap', 'webclient', 'data-asset']
 const PROTOCOLS = ['HTTP', 'HTTPS', 'FTP', 'SFTP', 'JDBC', 'WebSocket', 'SocketIO', 'LDAP', 'AMQP', 'TLS', 'mTLS', 'TCP']
@@ -74,46 +69,9 @@ const meta = (x) => {
 }
 const asArray = (v) => (Array.isArray(v) ? v : [])
 
-const globToRegex = (g) =>
-  new RegExp(
-    '^' +
-      g
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*\*\/?/g, '\u0000')
-        .replace(/\*/g, '[^/]*')
-        .replace(/\?/g, '[^/]')
-        .replace(/\u0000/g, '.*') +
-      '$'
-  )
-// A changed path matches a source glob if the glob matches it, or the glob is a plain folder containing it.
-const matches = (glob, path) => {
-  const g = glob.replace(/^\.\//, '').replace(/\/$/, '')
-  return globToRegex(g).test(path) || (!/[*?]/.test(g) && (path === g || path.startsWith(g + '/')))
-}
-
-let doc = load(file)
+const doc = load(file)
 const errors = []
 const warnings = []
-
-const { isPatch, applyPatch } = await import(
-  pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'viewer', 'calmview.js')).href
-)
-if (isPatch(doc)) {
-  const base = meta(doc).proposal?.base
-  if (!base?.path) fail(`${file} is a proposal patch without metadata.proposal.base.path`)
-  const baseFile = resolve(dirname(file), base.path)
-  let text
-  try {
-    text = readFileSync(baseFile, 'utf8')
-  } catch (e) {
-    fail(`cannot read the base model ${baseFile}: ${e.code ?? e.message}`)
-  }
-  const hash = 'sha256:' + createHash('sha256').update(text).digest('hex').slice(0, 16)
-  if (base.hash && base.hash !== hash) warnings.push(`proposal: drafted against base ${base.hash}, ${base.path} is now ${hash}; check the patch still means what it did`)
-  const applied = applyPatch(JSON.parse(text), doc)
-  for (const p of applied.problems) errors.push(`proposal: ${p}`)
-  doc = applied.doc
-}
 
 const nodes = asArray(doc.nodes)
 const relationships = asArray(doc.relationships)
@@ -133,9 +91,6 @@ for (const v of asArray(meta(doc).views)) {
   if (v?.depth !== undefined && !(Number.isInteger(v.depth) && v.depth > 0)) errors.push(`view ${vid}: depth must be a positive integer, got ${JSON.stringify(v.depth)}`)
 }
 const statedIds = new Set(stated.filter((f) => typeof f === 'string').map((f) => f.split(':')[0].trim()))
-// A proposal's new nodes have no code yet, so they cannot cite sources.
-const isProposal = meta(doc).basis === 'proposal'
-
 const seen = new Set()
 const claim = (id, where) => {
   if (!id) errors.push(`${where}: missing unique-id`)
@@ -179,7 +134,7 @@ for (const n of nodes) {
   if (m.audience && !['public', 'internal'].includes(m.audience)) warnings.push(`node ${id}: metadata.audience must be public or internal`)
   if (m.sources && !Array.isArray(m.sources)) errors.push(`node ${id}: metadata.sources must be an array of paths`)
   const sources = asArray(m.sources)
-  if (OWNED_TYPES.includes(n['node-type']) && !sources.length && !n.details?.['detailed-architecture'] && !statedIds.has(id) && !isProposal) {
+  if (OWNED_TYPES.includes(n['node-type']) && !sources.length && !n.details?.['detailed-architecture'] && !statedIds.has(id)) {
     warnings.push(`node ${id}: no metadata.sources or metadata.stated entry (needed for repo links and PR diffs; skip only for externals)`)
   }
   if (root) {
@@ -388,13 +343,30 @@ if (baseFile) {
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean)
+  const own = (n) => asArray(meta(n).sources).some((g) => changed.some((p) => matches(g, p)))
+  const all = [...asArray(base.nodes), ...nodes]
+  const touched = new Set(all.filter(own).map((n) => n['unique-id']))
+  const endsOf = (r) => {
+    const t = r['relationship-type'] ?? {}
+    return t.connects ? [t.connects.source?.node, t.connects.destination?.node] : t.interacts ? [t.interacts.actor, ...asArray(t.interacts.nodes)] : []
+  }
+  const near = (r) => endsOf(r).some((id) => touched.has(id))
+  // Something with no files of its own (an external, an actor) goes with the parts it is connected to.
+  const sourced = new Set(all.filter((n) => asArray(meta(n).sources).length).map((n) => n['unique-id']))
+  const beside = new Set([...asArray(base.relationships), ...relationships].filter(near).flatMap(endsOf).filter((id) => !sourced.has(id)))
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   for (const n of asArray(base.nodes)) {
     const id = n['unique-id']
-    const sources = asArray(meta(n).sources)
-    const touched = sources.some((g) => changed.some((p) => matches(g, p)))
-    if (!touched && !byId.has(id)) {
-      errors.push(`node ${id}: in --base and none of its sources changed, but it is missing now (renamed or dropped?)`)
-    }
+    if (touched.has(id) || beside.has(id)) continue
+    if (!byId.has(id)) errors.push(`node ${id}: in --base and none of its sources changed, but it is missing now (renamed or dropped?)`)
+    else if (!same(n, byId.get(id))) errors.push(`node ${id}: none of its sources changed, but it was edited`)
+  }
+  for (const r of asArray(base.relationships)) {
+    const id = r['unique-id']
+    if (!endsOf(r).length || near(r)) continue
+    const cur = relationships.find((x) => x['unique-id'] === id)
+    if (!cur) errors.push(`relationship ${id}: no sources at either end changed, but it is missing now`)
+    else if (!same(r, cur)) errors.push(`relationship ${id}: no sources at either end changed, but it was edited`)
   }
 }
 

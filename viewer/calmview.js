@@ -13,7 +13,7 @@
 // Styling: CSS custom properties --calmview-font, --calmview-fg, --calmview-muted, --calmview-bg, --calmview-surface,
 // --calmview-border, --calmview-edge, --calmview-accent, --calmview-radius, --calmview-sticky-top (with pin-steps:
 // where the pinned toolbar and heads stop, below a host page's own sticky header);
-// ::part(toolbar|title|audience-select|flow-select|flow-start|flow-exit|step-nav|toggles|canvas|panel|context).
+// ::part(toolbar|title|audience-select|flow-select|flow-start|flow-exit|step-nav|toggles|canvas|panel|card|context).
 
 const BROKER_RE = /kafka|nats|mqtt|rabbit|amqp|pub\/?sub|sqs|sns|eventbridge|kinesis|event ?hub|service ?bus/i
 const INFRA_TYPES = new Set(['database', 'network', 'data-asset'])
@@ -177,7 +177,7 @@ function parseModel(doc, opts = {}) {
       // A step names a relationship; an interacts relationship becomes one edge per node, so take its first.
       .map((t) => {
         const e = edges.find((x) => x.relId === t['relationship-unique-id'])
-        return e && { rel: e.id, desc: t.description || '', reverse: t.direction === 'destination-to-source', seq: t['sequence-number'], detail: typeof metaOf(t).detail === 'string' ? metaOf(t).detail.trim() : '', messages: messagesOf(t) }
+        return e && { rel: e.id, desc: t.description || '', reverse: t.direction === 'destination-to-source', seq: t['sequence-number'], detail: typeof metaOf(t).detail === 'string' ? metaOf(t).detail.trim() : '', messages: messagesOf(t), change: metaOf(t).change || '', pair: metaOf(t).pair }
       })
       .filter(Boolean)
     // Depth: a step with metadata.depth 2 or more is how the step before it at a lower depth happens.
@@ -188,17 +188,21 @@ function parseModel(doc, opts = {}) {
     const count = [0] // steps numbered so far at each depth, under the current parent
     for (let i = 0; i < steps.length; i++) {
       const st = steps[i]
+      // A step that is gone (see Changes) keeps its place but takes no number, and nothing nests under it.
+      const lost = st.change === 'removed'
       const want = Number.isInteger(raw.get(st.seq)) && raw.get(st.seq) > 0 ? raw.get(st.seq) : 1
       st.depth = Math.min(want, stack.length + 1)
-      stack.length = st.depth - 1
-      count.length = st.depth
-      count[st.depth - 1] = (count[st.depth - 1] || 0) + 1
       st.parent = st.depth > 1 ? stack[st.depth - 2] : -1
-      st.num = count.join('.')
+      if (!lost) {
+        stack.length = st.depth - 1
+        count.length = st.depth
+        count[st.depth - 1] = (count[st.depth - 1] || 0) + 1
+      }
+      st.num = lost ? '−' : count.join('.')
       st.kids = 0
       st.fi = i
       if (st.parent >= 0) steps[st.parent].kids++
-      stack.push(i)
+      if (!lost) stack.push(i)
     }
     // Phases: named stretches of the flow, each from the first step at or after "from" until the next
     // phase. Keyed by step index; a phase left with no step of its own is dropped.
@@ -440,253 +444,263 @@ function exportView(doc, viewId) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Proposals: an option is a whole CALM file, the base model with edits. What it changes is
-// worked out here by comparing unique-ids with the base, so the overlay, the comparison counts and
-// any script (rebase, reconcile) agree on one answer.
-
-const stable = (x) =>
-  Array.isArray(x)
-    ? `[${x.map(stable).join(',')}]`
-    : x && typeof x === 'object'
-      ? `{${Object.keys(x).sort().map((k) => `${JSON.stringify(k)}:${stable(x[k])}`).join(',')}}`
-      : JSON.stringify(x)
-
-function diffList(a = [], b = []) {
-  const before = new Map(a.filter((x) => x && x['unique-id']).map((x) => [x['unique-id'], x]))
-  const after = new Map(b.filter((x) => x && x['unique-id']).map((x) => [x['unique-id'], x]))
-  const status = new Map()
-  for (const [id, x] of after) status.set(id, !before.has(id) ? 'added' : stable(before.get(id)) === stable(x) ? 'same' : 'changed')
-  for (const id of before.keys()) if (!after.has(id)) status.set(id, 'removed')
-  return { status, before, after }
-}
-
-// Changed fields of one element, for "before → after" in the panel.
-function changedFields(before, after) {
-  if (!before || !after) return []
-  const keys = new Set([...Object.keys(before), ...Object.keys(after)])
-  return [...keys].filter((k) => stable(before[k]) !== stable(after[k])).sort()
-}
-
-function diffModels(base, option) {
-  const nodes = diffList(base.nodes, option.nodes)
-  const rels = diffList(base.relationships, option.relationships)
-  const flows = diffList(base.flows, option.flows)
-  const isComposed = (r) => !!(r['relationship-type'] || {})['composed-of']
-  const count = (d, keep = () => true) => {
-    const c = { added: 0, changed: 0, removed: 0 }
-    for (const [id, st] of d.status) {
-      const x = d.after.get(id) || d.before.get(id)
-      if (st !== 'same' && keep(x)) c[st]++
-    }
-    return c
-  }
-  const added = (d, keep) => [...d.status].filter(([id, st]) => st === 'added' && keep(d.after.get(id))).map(([id]) => id)
-  const hops = (f) => (f && Array.isArray(f.transitions) ? f.transitions.length : 0)
-  return {
-    nodes: nodes.status,
-    rels: rels.status,
-    flows: flows.status,
-    before: { nodes: nodes.before, rels: rels.before, flows: flows.before },
-    counts: {
-      nodes: count(nodes),
-      connections: count(rels, (r) => !isComposed(r)),
-      flows: count(flows),
-      stores: added(nodes, (n) => INFRA_TYPES.has(n['node-type'])),
-      // Hop counts for every flow the option has, so options can be lined up flow by flow.
-      hops: Object.fromEntries((option.flows || []).map((f) => [f['unique-id'], hops(f)]))
-    }
-  }
-}
-
-// A proposal is stored as a patch against the base, keyed by unique-id rather than by array index,
-// so it survives reordering in the base and can be reapplied after the base changes:
+// Changes: the same system at two points in time. A changes file (scripts/changes.mjs) holds both whole
+// models, "then" and "now", and what git says about the time between them. What changed is worked out
+// here, by unique-id, so the page and the script can't disagree.
 //
-//   { "name": "…",                                   // optional, replaces the base's name
-//     "metadata": { "basis": "proposal", "proposal": { … }, "open-questions": [ … ] },
-//     "nodes":         { "add": [ <node> ], "change": { "<id>": <merge patch> }, "remove": [ "<id>" ] },
-//     "relationships": { … same … },
-//     "flows":         { … same … },
-//     "containers":    { "<container id>": [ "<node id to add to its composed-of>" ] } }
-//
-// A change is an RFC 7386 merge patch on that one element (null deletes a field). A removed node also
-// leaves every composed-of list. The patch's open questions are added to the base's. Anything else
-// in the base metadata is kept.
-const isPatch = (doc) => !!doc && typeof doc === 'object' && ['nodes', 'relationships', 'flows'].some((k) => doc[k] && !Array.isArray(doc[k]))
+// Only facts about the system count: what exists, its type, interfaces and container, who talks to whom
+// and how, and the steps of a flow. A reworded name or description is kept apart (`reworded`), and the
+// rest of metadata (sources, views, category) isn't compared at all.
 
-function mergePatch(target, patch) {
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return patch
-  const out = target && typeof target === 'object' && !Array.isArray(target) ? { ...target } : {}
-  for (const [k, v] of Object.entries(patch)) {
-    if (v === null) delete out[k]
-    else out[k] = mergePatch(out[k], v)
-  }
-  return out
+const isChanges = (doc) => !!doc && doc.basis === 'changes' && !!doc.then && !!doc.now
+
+const typeOf = (n) => n.meta.kind || n.type
+const ifaceText = (i) => [i.port && `port ${i.port}`, i.host, i.url, i.path, i.protocol].filter(Boolean).join(', ') || i['unique-id']
+const reworded = (a, b) => [a.name !== b.name && { field: 'name', before: a.name, after: b.name }, a.desc !== b.desc && { field: 'description', before: a.desc, after: b.desc }].filter(Boolean)
+
+function nodeFacts(a, b, A, B) {
+  const what = []
+  if (typeOf(a) !== typeOf(b)) what.push({ field: 'type', before: typeOf(a), after: typeOf(b) })
+  if (a.parent !== b.parent) what.push({ field: 'container', before: a.parent ? A.N.get(a.parent).name : 'the top level', after: b.parent ? B.N.get(b.parent).name : 'the top level' })
+  const was = new Map(a.interfaces.map((i) => [i['unique-id'], ifaceText(i)]))
+  const is = new Map(b.interfaces.map((i) => [i['unique-id'], ifaceText(i)]))
+  for (const [id, t] of is) if (was.get(id) !== t) what.push({ field: 'interface', before: was.get(id) || '', after: t })
+  for (const [id, t] of was) if (!is.has(id)) what.push({ field: 'interface', before: t, after: '' })
+  return what
 }
 
-// Returns { doc, problems }: problems name ids the patch expects that the base lacks (or has twice),
-// which is what a base that moved on since the option was drafted looks like.
-function applyPatch(base, patch) {
-  const problems = []
-  const section = (list = [], p = {}, what) => {
-    const ids = new Set(list.map((x) => x['unique-id']))
-    const remove = new Set(p.remove || [])
-    for (const id of remove) if (!ids.has(id)) problems.push(`${what} ${id}: to remove, but not in the base`)
-    for (const id of Object.keys(p.change || {})) if (!ids.has(id)) problems.push(`${what} ${id}: to change, but not in the base`)
-    for (const x of p.add || []) if (ids.has(x['unique-id'])) problems.push(`${what} ${x['unique-id']}: to add, but already in the base`)
-    const kept = list
-      .filter((x) => !remove.has(x['unique-id']))
-      .map((x) => (p.change && p.change[x['unique-id']] ? mergePatch(x, p.change[x['unique-id']]) : x))
-    return [...kept, ...(p.add || [])]
+// Lines two flows' steps up, as { t, n } index pairs: a step on one side only has null for the other.
+// Steps match by who talks to whom, in order, never by number, since one new step renumbers the rest;
+// among equals, the pair with the same text wins.
+function alignSteps(ts, ns) {
+  const key = (s) => `${s.from}>${s.to}`
+  const score = (a, b) => (key(a) !== key(b) ? 0 : a.desc === b.desc ? 3 : 2)
+  const best = Array.from({ length: ts.length + 1 }, () => new Array(ns.length + 1).fill(0))
+  for (let i = ts.length - 1; i >= 0; i--)
+    for (let j = ns.length - 1; j >= 0; j--) {
+      const m = score(ts[i], ns[j])
+      best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], m ? m + best[i + 1][j + 1] : 0)
+    }
+  const rows = []
+  let i = 0
+  let j = 0
+  while (i < ts.length || j < ns.length) {
+    const m = i < ts.length && j < ns.length ? score(ts[i], ns[j]) : 0
+    if (m && best[i][j] === m + best[i + 1][j + 1]) rows.push({ t: i++, n: j++ })
+    else if (i < ts.length && (j >= ns.length || best[i][j] === best[i + 1][j])) rows.push({ t: i++, n: null })
+    else rows.push({ t: null, n: j++ })
   }
-  const nodes = section(base.nodes, patch.nodes, 'node')
-  const gone = new Set((patch.nodes && patch.nodes.remove) || [])
-  const into = patch.containers || {}
-  const placed = new Set()
-  const relationships = section(base.relationships, patch.relationships, 'relationship').map((r) => {
-    const c = (r['relationship-type'] || {})['composed-of']
-    if (!c) return r
-    const extra = into[c.container] || []
-    if (!extra.length && !(c.nodes || []).some((m) => gone.has(m))) return r
-    if (extra.length) placed.add(c.container)
-    const members = [...(c.nodes || []).filter((m) => !gone.has(m)), ...extra.filter((m) => !(c.nodes || []).includes(m))]
-    return { ...r, 'relationship-type': { 'composed-of': { ...c, nodes: members } } }
-  })
-  for (const id of Object.keys(into)) if (!placed.has(id)) problems.push(`container ${id}: no composed-of relationship in the base`)
-  const flows = section(base.flows, patch.flows, 'flow')
-  const bm = metaOf(base)
-  const pm = patch.metadata || {}
-  const metadata = { ...bm, ...pm, 'open-questions': [...(bm['open-questions'] || []), ...(pm['open-questions'] || [])] }
-  delete metadata.notes
-  const doc = { ...base, ...(patch.name ? { name: patch.name } : {}), metadata, nodes, relationships, flows }
-  return { doc, problems }
+  return rows
 }
 
-// The option with the base's removed nodes and connections put back, so the overlay can draw them
-// where they used to be. Removed nodes go back into their old container.
-function withRemoved(base, option, diff) {
-  const doc = { ...option, nodes: [...(option.nodes || [])], relationships: (option.relationships || []).map((r) => ({ ...r })) }
-  for (const n of base.nodes || []) if (diff.nodes.get(n['unique-id']) === 'removed') doc.nodes.push(n)
-  for (const r of base.relationships || []) {
-    const id = r['unique-id']
-    const t = r['relationship-type'] || {}
-    if (diff.rels.get(id) === 'removed') {
-      doc.relationships.push(r)
-      continue
-    }
-    const c = t['composed-of']
-    if (!c) continue
-    const gone = (c.nodes || []).filter((m) => diff.nodes.get(m) === 'removed')
-    if (!gone.length) continue
-    const i = doc.relationships.findIndex((x) => x['unique-id'] === id)
-    const cur = doc.relationships[i]['relationship-type']['composed-of']
-    doc.relationships[i] = { ...doc.relationships[i], 'relationship-type': { 'composed-of': { ...cur, nodes: [...(cur.nodes || []), ...gone] } } }
-  }
-  return doc
-}
-
-// Every option of a proposal at once: the base plus whatever any option adds, so each view can be
-// laid out once and every tab draws its own parts at the same places. A connection an option
-// reroutes is kept in both versions. A node an option puts in another container than the base (or
-// an earlier option) does gets a second copy there, under an alias id, with everything inside it
-// and the option's connections to it; `aliases[k]` maps option k's ids to those copies.
-function unionDoc(base, options) {
-  const composed = (r) => (r['relationship-type'] || {})['composed-of']
-  const parentsOf = (d) => {
-    const p = new Map()
-    for (const r of d.relationships || []) {
-      const c = composed(r)
-      if (c) for (const m of c.nodes || []) if (m !== c.container && !p.has(m)) p.set(m, c.container)
-    }
-    return p
-  }
-  const doc = { ...base, nodes: [...(base.nodes || [])], relationships: [...(base.relationships || [])] }
-  const nodeIds = new Set(doc.nodes.map((n) => n['unique-id']))
-  const rels = new Map(doc.relationships.map((r) => [r['unique-id'], stable(r)]))
-  const parent = parentsOf(base)
-  const placed = new Set(parent.keys())
-  const aliases = options.map((o, k) => {
-    const own = parentsOf(o)
-    const alias = new Map()
-    // A node moves when its container differs, or when its container itself moved.
-    for (let more = true; more; ) {
-      more = false
-      for (const n of o.nodes || []) {
-        const id = n['unique-id']
-        if (!nodeIds.has(id) || alias.has(id)) continue
-        const p = own.get(id) || null
-        if ((parent.get(id) || null) !== p || (p && alias.has(p))) {
-          alias.set(id, `${id}\u0000${k}`)
-          more = true
-        }
-      }
-    }
-    const to = (id) => alias.get(id) || id
-    for (const n of o.nodes || []) {
-      const id = to(n['unique-id'])
-      if (nodeIds.has(id)) continue
-      nodeIds.add(id)
-      doc.nodes.push(id === n['unique-id'] ? n : { ...n, 'unique-id': id })
-      if (own.has(n['unique-id'])) parent.set(id, to(own.get(n['unique-id'])))
-    }
-    const moved = (r) => {
-      if (!alias.size) return r
-      const t = r['relationship-type'] || {}
-      if (t['composed-of']) return { ...r, 'relationship-type': { 'composed-of': { ...t['composed-of'], container: to(t['composed-of'].container), nodes: (t['composed-of'].nodes || []).map(to) } } }
-      if (t.connects) {
-        const c = t.connects
-        return { ...r, 'relationship-type': { connects: { ...c, source: { ...c.source, node: to(c.source && c.source.node) }, destination: { ...c.destination, node: to(c.destination && c.destination.node) } } } }
-      }
-      if (t.interacts) return { ...r, 'relationship-type': { interacts: { ...t.interacts, actor: to(t.interacts.actor), nodes: (t.interacts.nodes || []).map(to) } } }
-      return r
-    }
-    for (const r0 of o.relationships || []) {
-      const r = moved(r0)
-      const id = r['unique-id']
-      const c = composed(r)
-      if (c) {
-        const fresh = (c.nodes || []).filter((m) => !placed.has(m))
-        if (!fresh.length) continue
-        for (const m of fresh) placed.add(m)
-        const i = doc.relationships.findIndex((x) => x['unique-id'] === id && composed(x) && composed(x).container === c.container)
-        if (i >= 0) {
-          const cur = composed(doc.relationships[i])
-          doc.relationships[i] = { ...doc.relationships[i], 'relationship-type': { 'composed-of': { ...cur, nodes: [...(cur.nodes || []), ...fresh] } } }
-        } else doc.relationships.push({ ...r, 'unique-id': rels.has(id) ? `${id}\u0000${k}` : id, 'relationship-type': { 'composed-of': { ...c, nodes: fresh } } })
+// Returns { nodes, edges, flows }, each a Map from id to { status, what, reworded, … } for what differs.
+// status is added, removed, changed, or reworded when only the wording did. Edges go by the parsed edge's
+// id, so an interacts relationship is compared one target at a time.
+function compareModels(then, now) {
+  const A = parseModel(then, { categories: false })
+  const B = parseModel(now, { categories: false })
+  const diff = (before, after, facts) => {
+    const out = new Map()
+    for (const [id, b] of after) {
+      const a = before.get(id)
+      if (!a) {
+        out.set(id, { status: 'added', what: [], reworded: [], after: b })
         continue
       }
-      if (!rels.has(id)) {
-        rels.set(id, stable(r))
-        doc.relationships.push(r)
-      } else if (rels.get(id) !== stable(r)) doc.relationships.push({ ...r, 'unique-id': `${id}\u0000${k}` })
+      const what = facts(a, b)
+      const words = reworded(a, b)
+      if (what.length || words.length) out.set(id, { status: what.length ? 'changed' : 'reworded', what, reworded: words, before: a, after: b })
     }
-    return alias
+    for (const [id, a] of before) if (!after.has(id)) out.set(id, { status: 'removed', what: [], reworded: [], before: a })
+    return out
+  }
+  const byId = (list) => new Map(list.map((x) => [x.id, x]))
+  const ends = (e, M) => `${M.N.get(e.src).name} → ${M.N.get(e.dst).name}`
+  const edges = diff(byId(A.edges), byId(B.edges), (a, b) => {
+    const what = []
+    if (a.src !== b.src || a.dst !== b.dst) what.push({ field: 'ends', before: ends(a, A), after: ends(b, B) })
+    if (protocolLabel([a]) !== protocolLabel([b])) what.push({ field: 'protocol', before: protocolLabel([a]), after: protocolLabel([b]) })
+    return what
   })
-  return { doc, aliases }
+  const hops = (f, M) => {
+    const E = byId(M.edges)
+    return f.steps.map((s) => {
+      const e = E.get(s.rel)
+      return { from: s.reverse ? e.dst : e.src, to: s.reverse ? e.src : e.dst, desc: s.desc }
+    })
+  }
+  const flows = diff(byId(A.flows), byId(B.flows), (a, b) => {
+    const rows = alignSteps(hops(a, A), hops(b, B))
+    const added = rows.filter((r) => r.t === null).length
+    const removed = rows.filter((r) => r.n === null).length
+    return added || removed ? [{ field: 'steps', added, removed, rows }] : []
+  })
+  return { A, B, nodes: diff(A.N, B.N, (a, b) => nodeFacts(a, b, A, B)), edges, flows }
 }
 
-// A view of one option, moved onto the places the same view has in the union of all options:
-// every node keeps its spot across tabs, and a spot another option uses stays empty here.
-// `alias` maps this option's regrouped nodes to their copies in the union. Null when something
-// in the view still has no place in the union, so the option falls back to its own layout.
-function pinView(own, uni, alias = new Map()) {
-  const to = (id) => alias.get(id) || id
-  const uframe = (id) => (uni.frames || []).find((f) => f.id === to(id))
-  const box = new Map()
-  for (const [id, b] of own.L.box) {
-    const u = (!uni.L.box.has(to(id)) && uframe(id)) || uni.L.box.get(to(id))
-    if (!u) return null
-    box.set(id, { ...b, x: u.x + (u.w - b.w) / 2, y: u.y + (u.h - b.h) / 2 })
+// What a changes file says: the comparison, less what no changed file explains. Those differences come from
+// the model being corrected, not from the code, so they are only counted. A file with no `evidence` at all
+// (two models and no repository) keeps everything.
+function readChanges(file) {
+  const cmp = compareModels(file.then, file.now)
+  cmp.corrections = []
+  if (file.evidence) {
+    for (const k of ['nodes', 'edges', 'flows'])
+      for (const [id, c] of [...cmp[k]]) {
+        const key = k === 'edges' ? (c.after || c.before).relId : id
+        if (c.status === 'reworded' || (file.evidence[key] || []).length) continue
+        cmp.corrections.push(key)
+        cmp[k].delete(id)
+        if (c.reworded.length) cmp[k].set(id, { ...c, status: 'reworded', what: [] })
+      }
+    cmp.corrections = [...new Set(cmp.corrections)]
   }
-  const frames = own.frames && own.frames.map((f) => uframe(f.id) && { ...uframe(f.id), id: f.id })
-  if (frames && frames.some((f) => !f)) return null
-  // A container drawn as the frame of its parts takes the union frame's whole box.
-  for (const f of frames || []) if (box.has(f.id)) box.set(f.id, { ...f })
-  const routes = new Map()
-  for (const l of own.links || []) {
-    const r = uni.L.routes && uni.L.routes.get(`${to(l.a)}>${to(l.b)}`)
-    if (r) routes.set(l.key, r)
+  return cmp
+}
+
+// Both models as one CALM document, so each side can be drawn on the same layout and nothing moves between
+// them: now, plus what was removed back in its old container. A part
+// that changed container is drawn where it is now, on both sides. `nodes` and `edges` say which side each belongs to ('then' or
+// 'now'; both when absent) and its status. `side` picks whose flows it has: 'then', 'now', or 'both' for
+// now's with the removed flows and steps put back.
+const THEN = '~then'
+function mergeModels(file, cmp, side) {
+  const { A, B } = cmp
+  const nodes = new Map()
+  const edges = new Map()
+  const raws = [...(file.now.nodes || [])]
+  const parent = new Map([...B.N.values()].map((n) => [n.id, n.parent]))
+  const gone = [...cmp.nodes].filter(([, c]) => c.status === 'removed').map(([id]) => id)
+  const here = (id) => B.N.has(id) || gone.includes(id)
+  const oldParent = (id) => {
+    for (let p = A.N.get(id).parent; p; p = A.N.get(p).parent) if (here(p)) return p
+    return null
   }
-  return { ...own, frames, L: { ...own.L, box, w: uni.L.w, h: uni.L.h, routes, dir: uni.L.dir } }
+  for (const [id, c] of cmp.nodes) {
+    if (c.status === 'reworded') continue
+    nodes.set(id, { ...c, side: { added: 'now', removed: 'then' }[c.status] })
+    if (c.status !== 'removed') continue
+    raws.push(A.N.get(id).raw)
+    parent.set(id, oldParent(id))
+  }
+  const rels = (file.now.relationships || []).filter((r) => !(r['relationship-type'] || {})['composed-of'])
+  for (const [id, c] of cmp.edges) if (c.status !== 'removed' && c.status !== 'reworded') edges.set(id, { ...c, side: c.status === 'added' ? 'now' : undefined })
+  // A connection that was removed, or went somewhere else, is also drawn as it was (<id>~then).
+  const was = new Map() // then's edge id -> the relationship standing for it
+  for (const e of A.edges) {
+    const c = cmp.edges.get(e.id)
+    const rerouted = c && c.what.some((w) => w.field === 'ends')
+    was.set(e.id, e.relId)
+    if (!rerouted && !(c && c.status === 'removed')) continue
+    const rid = e.id.replace(/::/g, '--') + THEN
+    const t = e.kind === 'connects' ? { connects: { source: { node: e.src }, destination: { node: e.dst } } } : { interacts: { actor: e.src, nodes: [e.dst] } }
+    rels.push({ ...A.rels.get(e.relId), 'unique-id': rid, 'relationship-type': t })
+    was.set(e.id, rid)
+    edges.set(e.kind === 'connects' ? rid : `${rid}::${e.dst}`, { ...c, status: 'removed', side: 'then' })
+    if (rerouted) edges.set(e.id, { ...edges.get(e.id), side: 'now' })
+  }
+  const groups = new Map()
+  for (const n of raws) {
+    const p = parent.get(n['unique-id'])
+    if (p) groups.set(p, [...(groups.get(p) || []), n['unique-id']])
+  }
+  for (const [container, ids] of groups) rels.push({ 'unique-id': `${container}--parts`, 'relationship-type': { 'composed-of': { container, nodes: ids } } })
+
+  // Flows. Each step keeps `pair`, its row in the two sides lined up, so a reader who switches sides stays
+  // at the same point of the flow.
+  const ordered = (f) => [...(f.transitions || [])].sort((a, b) => (a['sequence-number'] ?? 0) - (b['sequence-number'] ?? 0))
+  const build = (f, rows) => {
+    const seq = new Map() // the flow's own numbers -> the numbers here, for its phases
+    const transitions = rows.map((r, i) => {
+      if (r.own) seq.set(r.t['sequence-number'], i + 1)
+      return { ...r.t, 'relationship-unique-id': r.rel, 'sequence-number': i + 1, metadata: { ...metaOf(r.t), pair: r.pair, ...(r.change ? { change: r.change } : {}) } }
+    })
+    const m = metaOf(f)
+    const phases = Array.isArray(m.phases) ? m.phases.map((p) => ({ ...p, from: seq.get(p.from) ?? p.from })) : undefined
+    return { ...f, transitions, metadata: { ...m, ...(phases ? { phases } : {}) } }
+  }
+  // parseModel drops a step whose relationship is missing; the rows count only the ones it keeps.
+  const steps = (f, M) => ordered(f).filter((t) => M.edges.some((e) => e.relId === t['relationship-unique-id']))
+  const oldRel = (t) => was.get(A.edges.find((e) => e.relId === t['relationship-unique-id']).id)
+  const thenFlow = (f, rows) => {
+    const ts = steps(f, A)
+    const pairs = rows ? rows.flatMap((r, pair) => (r.t === null ? [] : [pair])) : ts.map((_, i) => i)
+    return build(f, ts.map((t, i) => ({ t, own: true, rel: oldRel(t), pair: pairs[i], change: rows && rows[pairs[i]].n === null ? 'gone' : '' })))
+  }
+  const flows = []
+  const find = (list, id) => (list || []).find((f) => f['unique-id'] === id)
+  if (side === 'then') {
+    for (const f of file.then.flows || []) {
+      const c = cmp.flows.get(f['unique-id'])
+      const w = c && c.what.find((x) => x.field === 'steps')
+      if (find(file.now.flows, f['unique-id']) || (c && c.status === 'removed')) flows.push(thenFlow(f, w && w.rows))
+    }
+  } else {
+    for (const f of file.now.flows || []) {
+      const c = cmp.flows.get(f['unique-id'])
+      const w = c && c.what.find((x) => x.field === 'steps')
+      const ns = steps(f, B)
+      const ts = w ? steps(find(file.then.flows, f['unique-id']), A) : []
+      const rows = w ? w.rows : ns.map((_, i) => ({ t: i, n: i }))
+      flows.push(
+        build(f, rows.flatMap((r, pair) =>
+          r.n !== null ? [{ t: ns[r.n], own: true, rel: ns[r.n]['relationship-unique-id'], pair, change: r.t === null ? 'added' : '' }]
+          : side === 'both' ? [{ t: ts[r.t], rel: oldRel(ts[r.t]), pair, change: 'removed' }]
+          : []))
+      )
+    }
+    if (side === 'both') for (const [id, c] of cmp.flows) if (c.status === 'removed') flows.push(thenFlow(find(file.then.flows, id)))
+  }
+  const meta = { ...metaOf(file.now) }
+  delete meta.views
+  return { doc: { ...file.now, metadata: meta, nodes: raws, relationships: rels, flows }, nodes, edges }
+}
+
+// The changes as a short list of stops, each { text, ids, flows, edges, commits }: the written headlines when the
+// file has them, else one per part that changed, with the connections that changed along with it.
+function stopsOf(file, cmp) {
+  const relEdges = new Map()
+  for (const [id, c] of cmp.edges) {
+    const r = (c.after || c.before).relId
+    relEdges.set(r, [...(relEdges.get(r) || []), id])
+  }
+  if (Array.isArray(file.headlines) && file.headlines.length)
+    return file.headlines.map((h) => ({
+      text: h.text,
+      commits: h.commits || [],
+      ids: (h.ids || []).filter((id) => cmp.A.N.has(id) || cmp.B.N.has(id)),
+      edges: (h.ids || []).flatMap((id) => relEdges.get(id) || []),
+      flows: (h.ids || []).filter((id) => [...cmp.A.flows, ...cmp.B.flows].some((f) => f.id === id))
+    }))
+  const name = (id) => (cmp.B.N.get(id) || cmp.A.N.get(id)).name
+  const real = (m) => [...m].filter(([, c]) => c.status !== 'reworded')
+  const used = new Set()
+  const stops = []
+  const rank = { added: 0, removed: 1, changed: 2 }
+  for (const [id, c] of real(cmp.nodes).sort((a, b) => rank[a[1].status] - rank[b[1].status])) {
+    const mine = real(cmp.edges).filter(([e, x]) => !used.has(e) && [x.before, x.after].some((v) => v && (v.src === id || v.dst === id)))
+    for (const [e] of mine) used.add(e)
+    const how = c.status !== 'changed' ? `${name(id)} was ${c.status}` : c.what.map((w) => factText(name(id), w)).join('; ')
+    const links = mine.length ? `, with ${mine.length} connection${mine.length > 1 ? 's' : ''}` : ''
+    stops.push({ text: `${how}${c.status === 'changed' ? '' : links}.`, ids: [id], edges: mine.map(([e]) => e), flows: [], commits: [] })
+  }
+  for (const [e, c] of real(cmp.edges)) {
+    if (used.has(e)) continue
+    const x = c.after || c.before
+    stops.push({ text: c.status === 'changed' ? `${name(x.src)} → ${name(x.dst)}: ${c.what.map((w) => `${w.before || 'none'} became ${w.after || 'none'}`).join('; ')}.` : `${name(x.src)} ${c.status === 'added' ? 'now calls' : 'no longer calls'} ${name(x.dst)}.`, ids: [], edges: [e], flows: [], commits: [] })
+  }
+  for (const [id, c] of real(cmp.flows)) stops.push({ text: `The flow “${(c.after || c.before).name}” ${c.status === 'changed' ? `changed: ${stepCount(c)}` : `was ${c.status}`}.`, ids: [], edges: [], flows: [id], commits: [] })
+  return stops
+}
+
+const factText = (name, w) =>
+  w.field === 'container' ? `${name} moved from ${w.before} to ${w.after}`
+  : !w.before ? `${name} gained an ${w.field} (${w.after})`
+  : !w.after ? `${name} lost an ${w.field} (${w.before})`
+  : `${name}: ${w.before} became ${w.after}`
+const stepCount = (c) => {
+  const w = c.what.find((x) => x.field === 'steps')
+  return w ? [w.added && `+${w.added}`, w.removed && `−${w.removed}`].filter(Boolean).join(' ') + (w.added + w.removed === 1 ? ' step' : ' steps') : ''
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1268,6 +1282,11 @@ const MK_TRIM = 4
 const PLATE = 4 // padding round a step label's plate
 const INFO = 14 // width of the mark on a step that has details
 const INFO_GAP = 8 // between a step's label and that mark
+// The ways to show what changed. The first is the default; diff="…" on the element pins one.
+const DIFFS = [
+  ['tour', 'Walkthrough', 'One change at a time'],
+  ['all', 'All changes', 'One map, with everything added, changed and removed marked on it'],
+]
 const PICK_FLOW = 'Step through a flow'
 const stepButtons = (at, first, last) =>
   `<button type="button" data-go="__prev" ${first ? 'disabled' : ''} aria-label="Back one step" title="Previous step (←)">← Back</button><span aria-live="polite">${at}</span><button type="button" data-go="__next" ${last ? 'disabled' : ''} aria-label="Next step" title="Next step (→)">Next →</button>`
@@ -1425,11 +1444,12 @@ button:hover, select:hover { border-color: var(--_edge); }
 button:focus-visible, select:focus-visible, a:focus-visible, .node:focus-visible { outline: 2px solid var(--_accent); outline-offset: 2px; }
 a { color: var(--_accent); }
 /* The toolbar is one raised card over two rows: the title and the flow controls, then the description
-   and what the diagram shows. What the map and a flow share sits in the same place in both: the picker
+   and what the diagram shows; on a map with changes, a third part picks how they show (see .diffbar). What the map and a flow share sits in the same place in both: the picker
    and Protocols hold the right edge, the step buttons open to the picker's left, and the title and
    description keep room for the longest ones (see reserveText), so the diagram starts level. The card is drawn behind the bar, inset from its
-   edges, so the bar itself stays opaque when it pins. */
-.bar { position: relative; isolation: isolate; padding: 20px 18px 24px; background: var(--_pin-bg); }
+   edges, so the bar itself stays opaque when it pins. Only the space under the card is clear: the side panel
+   comes up through it to the card (--_lift), and over the diagram the pinned heads cover it. */
+.bar { position: relative; isolation: isolate; padding: 20px 18px 24px; background: linear-gradient(var(--_pin-bg), var(--_pin-bg)) no-repeat 0 0 / 100% calc(100% - 12px); }
 .bar::before { content: ''; position: absolute; z-index: -1; inset: 8px 1px 12px; border: 1px solid var(--_border); border-radius: 14px; background: var(--_card); box-shadow: var(--_raise); }
 .row { display: flex; align-items: center; gap: 8px 20px; }
 .row + .row { flex-wrap: wrap; margin-top: 6px; }
@@ -1465,6 +1485,7 @@ a { color: var(--_accent); }
 /* View toggles: each its own button, apart from the others, so they read as independent on/off
    switches (not tabs of one choice). A pressed one keeps its grey text and gets an accent tint and outline. */
 .toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.toggles[hidden] { display: none; }
 .toggles button { min-height: 28px; color: var(--_muted); padding: 2px 10px; }
 .toggles button:hover:not(:disabled) { color: var(--_fg); }
 .toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { color: var(--_muted); background-color: var(--_tint); border-color: var(--_hover); }
@@ -1489,7 +1510,8 @@ a { color: var(--_accent); }
    top (below --calmview-sticky-top, for a host page with its own sticky header), and each step scrolls
    up to just under them. Opt-in: in someone else's article, pinning over their page is intrusive. */
 :host(.long:not(.compact)) .bar, :host(.long.compact) .seqnav { position: sticky; top: var(--calmview-sticky-top, 0px); z-index: 6; }
-:host(.long) .heads { position: sticky; top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px)); z-index: 5; background: var(--_pin-bg); box-shadow: 0 1px 0 var(--_border); } /* the line closes off the bands, which are cut at the strip's bottom edge */
+:host(.long:not(.compact)) .heads { --_over: 0 -12px 0 var(--_pin-bg); }
+:host(.long) .heads { position: sticky; top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px)); z-index: 5; background: var(--_pin-bg); box-shadow: 0 1px 0 var(--_border), var(--_over, 0 0 transparent); } /* the line closes off the bands, which are cut at the strip's bottom edge */
 /* The phase a long flow has scrolled into stays pinned under the heads, like a section header,
    until the next phase's heading comes up to take its place. It hangs from a strip of no height,
    so showing it moves nothing. */
@@ -1499,7 +1521,7 @@ a { color: var(--_accent); }
 :host(.long) .pphase.on { display: block; position: absolute; left: 0; right: 0; top: 0; padding: 4px 12px 6px; background: var(--_pin-bg); color: var(--_fg); font-size: var(--_pp-fs, 15px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 :host(.long) .pphase.current { color: var(--_accent); }
 svg { display: block; margin: 0 auto; overflow: visible; }
-/* The side panel (a proposal's summary, a flow step's details): docked along the
+/* The side panel (the list of changes, a flow step's details): docked along the
    diagram's right edge, as tall as the diagram, with a hairline between them. Dragging that edge resizes
    it (--_pw, one width for every panel, kept between visits) up to 60% of the width; until then each kind
    has its own width (--_pwd), wider for a step's code. Its content (.pin) sticks to the top of the window
@@ -1508,10 +1530,14 @@ svg { display: block; margin: 0 auto; overflow: visible; }
    (contain: inline-size): a step's long unbroken line, such as a URL, scrolls inside its code block
    instead of widening the panel, the viewer and a host column that grows to fit its content. */
 .body.docked { gap: 0; }
+/* The panel starts right at the toolbar's card, not level with the diagram, which keeps its space above. */
+:host(:not(.narrow)) .body { --_lift: 12px; }
+:host(.compact.seq) .body { --_lift: 0px; } /* the step buttons are in between */
+:is(.panel, .resize) { margin-top: calc(-1 * var(--_lift, 0px)); }
 .panel { contain: inline-size; --_pwd: 320px; --_pin-top: calc(var(--calmview-sticky-top, 0px) + 8px); flex: 0 0 var(--_pw, var(--_pwd)); max-width: min(var(--_pw, var(--_pwd)), 60%, var(--_pfit, 100%)); min-width: 260px; align-self: stretch; border-left: 1px solid var(--_border); background: var(--_surface); font-size: 13px; }
 .panel.steps { --_pwd: 400px; }
-:host(.long) .panel { --_pin-top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) + 8px); }
-:host(.long) .panel.steps { --_pin-top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px)); }
+:host(.long) .panel { --_pin-top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) - var(--_lift, 0px) + 8px); }
+:host(.long) .panel.steps { --_pin-top: calc(var(--calmview-sticky-top, 0px) + var(--_bar-h, 44px) - var(--_lift, 0px)); }
 .pin { position: sticky; top: var(--_pin-top); max-height: calc(100vh - var(--_pin-top) - 8px); overflow: auto; overscroll-behavior: contain; padding: 12px 16px; }
 .resize { flex: none; align-self: stretch; width: 9px; margin-left: 7px; cursor: col-resize; position: relative; touch-action: none; }
 .resize::after { content: ''; position: absolute; top: 0; bottom: 0; right: -1px; width: 3px; background: transparent; transition: background .12s; }
@@ -1553,11 +1579,12 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .code .jl { color: color-mix(in srgb, var(--_fg) 60%, #c2410c); }
 .chip { display: inline-block; font-size: 11.5px; background: var(--_grey); border-radius: 999px; padding: 1px 8px; color: var(--_muted); margin: 0 4px 6px 0; }
 .muted { color: var(--_muted); }
-.phead { position: sticky; top: -12px; z-index: 1; display: flex; align-items: flex-start; gap: 8px; margin: -12px -16px 4px; padding: 12px 16px 4px; background: var(--_surface); }
+.phead { position: sticky; top: -12px; z-index: 2; display: flex; align-items: flex-start; gap: 8px; margin: -12px -16px 4px; padding: 12px 16px 4px; background: var(--_surface); }
 :host(.narrow) .panel .phead { position: static; margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }
-/* A docked step's details start at the panel's very top, level with the lifeline heads beside them. */
+/* A docked step's details start level with the lifeline heads beside them, below the part of the panel that
+   comes up to the toolbar. */
 :host(:not(.narrow)) .steps .pin { padding-top: 0; }
-:host(:not(.narrow)) .steps .phead { top: 0; margin-top: 0; padding: 4px 16px 8px; align-items: center; }
+:host(:not(.narrow)) .steps .phead { top: 0; margin-top: 0; padding: calc(4px + var(--_lift, 0px)) 16px 8px; align-items: center; }
 :host(:not(.narrow)) .steps .phead h3 { margin: 0; }
 .phead h3 { flex: 1 1 auto; min-width: 0; line-height: 22px; } /* whole pixels, so the cross beside it is sharp */
 .phead h3 .chip { display: block; width: fit-content; margin: 4px 0 0; font-weight: 400; }
@@ -1636,10 +1663,7 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .rest { pointer-events: none; opacity: .42; transition: opacity ${FADE}ms ease-out; } /* on the layer, not each line, so lines that share a stretch don't add up to a darker one */
 .rest path { fill: none; stroke: var(--_edge); stroke-width: 1.25; }
 .rest .async, .wire.async { stroke-dasharray: 5 4; }
-.rest.d-added { opacity: .75; } .rest.d-changed { opacity: .6; } .rest.d-removed { opacity: .5; }
-.rest:is(.d-added, .d-changed) path { stroke: var(--_fg); } .rest.d-added path { stroke-width: 1.5; }
-.rest.d-removed path { stroke: var(--_muted); stroke-dasharray: 3 3; }
-.lit .rest { opacity: .16; } .lit .rest:is(.d-added, .d-changed, .d-removed) { opacity: .35; }
+.lit .rest { opacity: .16; }
 .wire { pointer-events: none; fill: none; stroke: var(--_edge); stroke-width: 1.75; opacity: 0; transition: opacity ${FADE}ms ease-out, stroke ${FADE}ms ease-out; }
 .wire:is(.on, .selected) { stroke: var(--_select); opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .rest, .wire { transition: none; } }
@@ -1705,38 +1729,82 @@ button:disabled { opacity: .4; cursor: default; }
 .seq-msg.active .seq-proto { fill: var(--_fg); stroke: var(--_tint); }
 .seq-msg.active .seq-label { fill: var(--_fg); }
 .seq-msg:hover .seq-label { fill: var(--_fg); }
-:host { --_chg: var(--calmview-changed, var(--_accent)); --_add: var(--calmview-added, var(--_chg)); --_del: var(--calmview-removed, var(--_muted)); }
-/* Proposal diff, quiet style: one change hue, the kind of change carried by form and a small glyph,
-   untouched parts faded back so the changes stand out by contrast rather than by colour. */
-.node.d-same text { fill: color-mix(in srgb, var(--_muted) 65%, var(--_surface)); }
-.node.d-same:not(.selected, .active) .shape { fill: color-mix(in srgb, var(--_fill) 55%, var(--_surface)); }
-.node.d-same .stack { fill: color-mix(in srgb, var(--_under) 55%, var(--_surface)); }
-.node.d-same .cap { stroke: color-mix(in srgb, var(--_under) 55%, var(--_surface)); }
-.node.d-same .glyph { stroke: color-mix(in srgb, var(--_muted) 60%, var(--_surface)); }
+/* Changes between two points in time. Each kind has its own colour and its own form (outline, dash, badge),
+   so none is told by colour alone, and what didn't change steps back. */
+:host { --_add: var(--calmview-added, #2c7a4b); --_chg: var(--calmview-changed, #94620a); --_del: var(--calmview-removed, #b04a3f); }
+:host([data-theme='dark']) { --_add: var(--calmview-added, #6cc08b); --_chg: var(--calmview-changed, #d9a648); --_del: var(--calmview-removed, #e58a7f); }
+.node.d-same text { fill: color-mix(in srgb, var(--_muted) 75%, var(--_surface)); }
+.node.d-same:not(.selected, .active) .shape { fill: color-mix(in srgb, var(--_grey) 60%, var(--_surface)); }
+.node.container:is(.d-same, .d-inside):not(.selected, .active, :hover) .shape { stroke-width: 1.25; }
+.node.d-same.container:not(.selected, .active, :hover) .shape { stroke: var(--_grey-under); }
+.node:is(.d-same, .d-inside) .stack { fill: color-mix(in srgb, var(--_grey-under) 55%, var(--_surface)); }
 .node.d-same:is(:hover, .selected, .active) text { fill: var(--_fg); }
-.node.d-same:hover .shape { stroke: var(--_hover); }
-.node.d-same.selected .shape { stroke: var(--_select); }
-.node.d-added .shape { stroke: var(--_add); stroke-width: 1.75; }
-.node.d-changed .shape { stroke: var(--_chg); stroke-width: 1.75; }
-.node.d-inside .shape { stroke: var(--_chg); stroke-width: 1.25; }
-.node.d-removed { opacity: .5; }
-.node.d-removed .shape { stroke: var(--_del); stroke-dasharray: 4 3; }
-.node.d-removed text { text-decoration: line-through; fill: var(--_muted); }
-.dbadge .ring { fill: var(--_surface); stroke-width: 1.25; }
-.dbadge .glyph { fill: none; stroke-width: 1.75; stroke-linecap: round; }
-.dbadge .pip { stroke: none; }
-.dbadge.added .ring, .dbadge.added .glyph { stroke: var(--_add); }
-.dbadge.changed .ring, .dbadge.inside .ring { stroke: var(--_chg); } .dbadge.changed .pip, .dbadge.inside .pip { fill: var(--_chg); }
-.dbadge.inside .ring { stroke-dasharray: 2 2; }
-.dbadge.removed .ring, .dbadge.removed .glyph { stroke: var(--_del); }
-.edge.d-added:not(.active):not(.selected) .line { stroke: var(--_fg); opacity: .6; stroke-width: 1.5; }
-.edge.d-changed:not(.active):not(.selected) .line { stroke: var(--_fg); opacity: .4; stroke-width: 1.25; }
-.edge.d-removed:not(.active):not(.selected) .line { stroke: var(--_muted); opacity: .5; stroke-dasharray: 3 3; }
-.frame.d-added rect, .frame.d-changed rect { stroke: var(--_chg); stroke-width: 1.25; }
-.dchip { display: inline-block; font-size: 11px; font-weight: 600; border-radius: 999px; padding: 0 8px; color: #fff; margin: 0 4px 0 0; }
-.dchip.added { background: var(--_add); } .dchip.changed, .dchip.inside { background: var(--_chg); } .dchip.removed, .dchip.rejected { background: var(--_del); }
-.dchip.chosen { background: var(--_add); } .dchip.draft, .dchip.superseded { background: var(--_muted); }
-.was { color: var(--_muted); text-decoration: line-through; }
+.node.d-added .shape { fill: color-mix(in srgb, var(--_add) 12%, var(--_surface)); stroke: var(--_add); stroke-width: 1.5; }
+.node.d-changed .shape { fill: color-mix(in srgb, var(--_chg) 12%, var(--_surface)); stroke: var(--_chg); stroke-width: 1.5; }
+.node.d-inside .shape { fill: color-mix(in srgb, var(--_grey) 60%, var(--_surface)); stroke: var(--_chg); stroke-width: 1.25; stroke-dasharray: 2 3; }
+.node.d-removed .shape { fill: var(--_surface); stroke: var(--_del); stroke-width: 1.25; stroke-dasharray: 5 4; }
+.node.d-removed text { text-decoration: line-through; }
+.node.d-removed text { fill: var(--_muted); }
+.node:is(.d-added, .d-changed, .d-removed, .d-inside).selected .shape { stroke-width: 2.5; }
+.node.away, .frame.away { opacity: .35; }
+.dbadge .disc { stroke: var(--_surface); stroke-width: 2; }
+.dbadge .glyph { fill: none; stroke: var(--_surface); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.dbadge.added .disc { fill: var(--_add); } .dbadge.removed .disc { fill: var(--_del); } .dbadge:is(.changed, .inside) .disc { fill: var(--_chg); }
+.rest.d-added { opacity: 1; } .rest.d-added path { stroke: var(--_add); stroke-width: 1.75; }
+.rest.d-changed { opacity: 1; } .rest.d-changed path { stroke: var(--_chg); stroke-width: 1.75; }
+.rest.d-removed { opacity: .8; } .rest.d-removed path { stroke: var(--_del); stroke-dasharray: 4 4; }
+.rest.d-away { opacity: .12; }
+.lit .rest:is(.d-added, .d-changed, .d-removed) { opacity: .3; }
+.frame.d-added rect { stroke: var(--_add); } .frame.d-changed rect { stroke: var(--_chg); } .frame.d-removed rect { stroke: var(--_del); stroke-dasharray: 5 4; }
+.seq-msg .chg { fill: none; }
+.seq-msg.c-added .chg { fill: var(--_add); } .seq-msg.c-removed .chg { fill: var(--_del); }
+.seq-msg .chg-row { fill: none; stroke: none; }
+.seq-msg.c-added .chg-row, .seq-msg.c-added .plate { fill: color-mix(in srgb, var(--_add) 10%, var(--_surface)); }
+.seq-msg.c-removed .chg-row, .seq-msg.c-removed .plate { fill: color-mix(in srgb, var(--_del) 9%, var(--_surface)); }
+.seq-msg.c-added .line { stroke: var(--_add); opacity: 1; } .seq-msg.c-removed .line { stroke: var(--_del); stroke-dasharray: 4 4; opacity: .8; }
+.seq-msg.c-removed .seq-label { text-decoration: line-through; }
+.dchip { display: inline-block; font-size: 11px; font-weight: 600; border-radius: 999px; padding: 0 8px; margin: 0 6px 0 0; color: var(--_muted); background: var(--_grey); }
+.dchip.added { color: var(--_add); background: color-mix(in srgb, var(--_add) 14%, var(--_surface)); }
+.dchip.changed { color: var(--_chg); background: color-mix(in srgb, var(--_chg) 14%, var(--_surface)); }
+.dchip.removed { color: var(--_del); background: color-mix(in srgb, var(--_del) 14%, var(--_surface)); }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0 0 8px; }
+.facts dt { color: var(--_muted); } .facts dd { margin: 0; overflow-wrap: anywhere; }
+.facts del { color: var(--_del); } .facts ins { color: var(--_add); text-decoration: none; }
+/* How changes show, at the bottom of the toolbar's card and on the map only: tabs, and a row under them that belongs to the open tab (the two sides, or the walkthrough's
+   steps and text), so what a control is for shows from where it is. The row's buttons are the toolbar's own: the
+   same toggles, and the same step buttons as in a flow. */
+.diffbar { margin-top: 10px; }
+.difftabs { display: flex; gap: 24px; border-bottom: 1px solid var(--_border); }
+.difftabs button { min-height: 0; margin-bottom: -1px; padding: 6px 0 8px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--_muted); font-size: 14px; }
+.bar .difftabs button:hover:not(:disabled) { border-color: transparent; background: none; color: var(--_fg); }
+.difftabs button[aria-pressed='true'], .bar .difftabs button[aria-pressed='true']:hover:not(:disabled) { border-bottom-color: var(--_fg); color: var(--_fg); font-weight: 600; }
+/* Bold is wider: each tab keeps room for it, so picking one doesn't shift the other. */
+.difftabs button::after { content: attr(data-text); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
+.diffrow { padding-top: 12px; }
+.tour { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.tour .seqnav, :host(.compact) .tour .seqnav:not([hidden]) { flex: none; background: none; }
+/* Every stop's text lies in the same cell, so the step buttons and the map below stay where they are from one to the next. */
+.tour-text { display: grid; max-width: 72ch; } .tour-text > div { grid-area: 1 / 1; min-width: 0; } .tour-text > div:not(.on) { visibility: hidden; }
+.tour-text p { margin: 4px 0; font-size: 14px; line-height: 1.5; }
+/* Its first sentence is the title, as in the list of changes. */
+.tour-text b { display: block; font-size: 16px; line-height: 22px; font-weight: 600; } .tour-text b + span { display: block; margin-top: 4px; color: var(--_muted); }
+.links { display: flex; flex-wrap: wrap; gap: 2px 10px; } .links { font-size: 12.5px; margin: 2px 0 0; } .tour-text .links { margin: 8px 0 0; gap: 4px 12px; }
+/* The list of changes: rows with a line between them, each led by its first sentence. The button covers its whole
+   row, under the links, so the row is one target. */
+.panel.list .pin { height: var(--_list-h, auto); }
+.panel.list .phead { padding-bottom: 12px; margin-bottom: 0; border-bottom: 1px solid var(--_border); }
+.panel .stops { list-style: none; margin: 0; padding: 0; } .panel .stops li:first-child { border-top: 0; }
+.panel .stops li { position: relative; margin: 0 -16px; padding: 14px 16px; border-top: 1px solid var(--_border); }
+.panel .stops li:has(button:hover) { background: var(--_grey); } .panel .stops li:has(button[aria-pressed='true']) { background: var(--_tint); }
+:host(.narrow) .panel .stops li { margin: 0; padding-left: 0; padding-right: 0; }
+.stops button { display: block; width: 100%; border: 0; border-radius: 0; padding: 0; background: none; text-align: left; font-size: 13px; line-height: 1.5; }
+.stops button::after { content: ''; position: absolute; inset: 0; }
+.stops button:focus-visible { outline: none; } .stops button:focus-visible::after { outline: 2px solid var(--_accent); outline-offset: -2px; }
+.stops b { display: block; font-weight: 600; } .stops b + span { display: block; margin-top: 4px; color: var(--_muted); }
+.panel .stops .links { position: relative; z-index: 1; width: fit-content; margin: 8px 0 0; gap: 4px 12px; }
+.panel .stops ~ h4 { margin: 24px 0 8px; }
+.panel .plain { list-style: none; padding: 0; } .panel .plain li { margin: 4px 0; }
+:host(.compact) .tour { align-items: stretch; gap: 4px; }
 .dlist { list-style: none; padding: 0; } .dlist li { margin: 2px 0; }
 `
 
@@ -1745,13 +1813,13 @@ button:disabled { opacity: .4; cursor: default; }
 
 class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   static get observedAttributes() {
-    return ['src', 'base', 'theme', 'audience', 'view', 'flow']
+    return ['src', 'theme', 'audience', 'view', 'flow', 'diff']
   }
 
   constructor() {
     super()
     this.attachShadow({ mode: 'open' })
-    this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, changes: true, details: true, stepDetails: false, allSteps: false, unfold: new Map() }
+    this.s = { audience: null, node: null, edge: null, flow: null, step: 0, open: new Set(), squash: { on: new Set(), off: new Set() }, protocols: false, infra: false, diff: 'tour', at: 'now', flowAt: 'now', stop: 0, spot: null, changes: true, flowChanges: true, details: true, stepDetails: false, allSteps: false, unfold: new Map() }
     this.m = null
     // The direction each level had last, across models, so a new choice turns it only when needed.
     this._lastDir = new Map()
@@ -1764,36 +1832,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   get model() {
     return this._model
   }
-  // The base model for a proposal, as an object (or use the base="…" attribute).
-  set baseModel(v) {
-    this._base = v
-    if (this.isConnected) this.load()
-  }
-  get baseModel() {
-    return this._base
-  }
-  // Every option of the proposal this model belongs to, for one shared layout across them.
-  set options(v) {
-    this._group = v
-    this._um = null
-    if (this.m) this.update(false)
-  }
-  get options() {
-    return this._group
-  }
-  // Swap in another model and its base (null for none) in one go, without a reload: the place,
-  // selection and flow carry over where they exist in the new model. These win over src and base.
-  // `options` is every option of the proposal (patches or whole models): with it, each view is laid
-  // out once for all of them, so switching options keeps every node where it was.
-  setModels({ model, base = null, options } = {}) {
-    this._model = model
-    this._base = base
-    if (options !== undefined) this._group = options
-    this._swapped = true
-    this._keep = !!this.m
-    if (this.isConnected) this.load()
-  }
-
   connectedCallback() {
     if (!this.hasAttribute('tabindex')) this.tabIndex = 0
     this.shadowRoot.innerHTML = `<style>${CSS}</style>
@@ -1809,8 +1847,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
           <p class="context" part="context"></p>
           <div class="show">
             <select class="aud" part="audience-select" aria-label="Audience" title="Who this view is for" hidden></select>
+            <div class="toggles flowsides" role="group" aria-label="Point in time" hidden></div>
             <div class="toggles" part="toggles" role="group" aria-label="Show on the diagram">
-              <button type="button" data-t="changes" aria-pressed="true" title="Mark what this option adds, changes and removes" hidden>Changes</button>
+              <button type="button" class="collapse" title="Squash every band into one lifeline and fold every step" hidden>Collapse all</button>
+              <button type="button" data-t="changes" aria-pressed="true" title="Mark what was added, changed and removed" hidden>Changes</button>
               <button type="button" data-t="details" aria-pressed="true" title="Show the details side panel" hidden>Details</button>
               <button type="button" data-t="allSteps" aria-pressed="false" title="Unfold every step, implementation included" hidden>All steps</button>
               <button type="button" data-t="infra" aria-pressed="false" title="Show databases and message brokers">Infrastructure</button>
@@ -1818,6 +1858,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
             </div>
           </div>
         </div>
+        <div class="diffbar" part="diffbar" hidden></div>
       </div>
       <div class="body">
         <div class="col">
@@ -1831,7 +1872,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       </div>
       <div class="tail" aria-hidden="true"></div>`
     const $ = (q) => this.shadowRoot.querySelector(q)
-    this.$ = { bar: $('.bar'), title: $('.title'), seqnav: $('.seqnav'), pick: $('.pick'), start: $('.start'), flows: $('.flows'), flowctl: $('.flow'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), card: $('.card'), tail: $('.tail'), resize: $('.resize'), tip: $('.tip'), toggles: $('.toggles'), body: $('.body') }
+    this.$ = { diffbar: $('.diffbar'), flowsides: $('.flowsides'), bar: $('.bar'), title: $('.title'), seqnav: $('.seqnav'), pick: $('.pick'), start: $('.start'), flows: $('.flows'), flowctl: $('.flow'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), card: $('.card'), tail: $('.tail'), resize: $('.resize'), tip: $('.tip'), toggles: $('.toggles[part]'), collapse: $('.collapse'), body: $('.body') }
 
     // Each on its own, since on a phone the step buttons sit outside the toolbar.
     for (const el of [this.$.seqnav, this.$.pick]) el.addEventListener('click', (e) => this.onGo(e))
@@ -1841,10 +1882,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const t = this.toggleKey(b)
       const fi = t === 'allSteps' ? this.curFi() : null
       this.s[t] = !this.s[t]
-      if (t === 'changes') this.showChanges()
       if (t === 'allSteps') this.goStep(fi)
       this.update()
     })
+    this.$.collapse.addEventListener('click', () => this.collapseAll())
     this.$.aud.addEventListener('change', () => {
       // Stay in the open flow when the new view has it too. Views drop, merge and renumber steps,
       // so start it again from the first step.
@@ -1902,6 +1943,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.svg.addEventListener('pointermove', (e) => this.moveTip(e))
     this.$.svg.addEventListener('pointerout', () => this.hideTip())
     this.$.panel.addEventListener('click', (e) => this.onPanelClick(e))
+    for (const el of [this.$.diffbar, this.$.flowsides]) el.addEventListener('click', (e) => this.onDiffbar(e))
     this.$.card.addEventListener('click', (e) => this.onCardClick(e))
     this.initResize()
     this.addEventListener('keydown', (e) => this.onKey(e))
@@ -1939,7 +1981,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
   attributeChangedCallback(name) {
     if (!this.$) return
-    if (name === 'src' || name === 'base' || name === 'audience' || name === 'view' || name === 'flow') this.load()
+    if (name === 'src' || name === 'audience' || name === 'view' || name === 'flow' || name === 'diff') this.load()
     if (name === 'theme') this.applyTheme()
   }
 
@@ -1974,8 +2016,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   async load() {
     // A later load (a quick second swap) wins over one still fetching.
     const token = (this._loadId = (this._loadId || 0) + 1)
-    const keep = this._keep ? { ...this.s } : null
-    this._keep = false
     let doc = this._model
     try {
       if (!doc) {
@@ -1990,46 +2030,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       return
     }
     if (!doc || token !== this._loadId) return
-    // base="…": draw this model as a proposal against the base, with what it adds, changes and removes.
-    // A patch without base="…" finds its base from metadata.proposal.base.path, next to src.
-    this.diff = this._diff = this._docs = null
-    this.proposal = metaOf(doc).proposal || null
-    let base = this._base
-    const baseUrl = this._swapped
-      ? null
-      : this.getAttribute('base') ||
-      (isPatch(doc) && this.proposal && this.proposal.base && this.proposal.base.path && this.getAttribute('src')
-        ? new URL(this.proposal.base.path, new URL(this.getAttribute('src'), location.href)).href
-        : null)
-    try {
-      if (!base && baseUrl) base = await (await fetch(baseUrl)).json()
-    } catch (err) {
-      this.$.ctx.textContent = `Could not load the base model: ${err.message}`
-    }
-    if (token !== this._loadId) return
-    // The base the proposal's options share: this model's base, or the model itself on the base's own tab.
-    this._gbase = base || (isPatch(doc) ? null : doc)
-    this._um = null
-    if (isPatch(doc)) {
-      if (!base) {
-        this.$.svg.innerHTML = ''
-        this.$.ctx.textContent = 'This is a proposal patch: it needs its base model (base="…").'
-        return
-      }
-      const { doc: full, problems } = applyPatch(base, doc)
-      if (problems.length) console.warn(`calmview: proposal does not fit its base:\n  ${problems.join('\n  ')}`)
-      doc = full
-    }
-    if (base) {
-      this._diff = diffModels(base, doc)
-      // Two versions of the option: as built (changes hidden) and with what it removes put back, to mark.
-      this._docs = { plain: doc, marked: withRemoved(base, doc, this._diff) }
-      if (this.s.changes) {
-        this.diff = this._diff
-        doc = this._docs.marked
-      }
-    }
-    this.$.toggles.querySelector('button[data-t="changes"]').hidden = !this._diff
+    this.file = this.cmp = this.marks = this.models = null
+    if (isChanges(doc)) doc = this.openChanges(doc)
     this.doc = doc
     this.views = viewsOf(doc)
     const fixed = this.getAttribute('audience')
@@ -2043,35 +2045,16 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       this.views.map((v) => `<option value="${esc(v['unique-id'])}">${esc(v.name || v['unique-id'])}</option>`).join('') +
       (hasFull ? '' : `<option value="">All details</option>`)
     this.$.aud.hidden = !this.views.length || known(fixed)
-    if (keep) {
-      this.setAudience(known(keep.audience) && !known(fixed) ? keep.audience : pick)
-      this.keepPlace(keep)
-      this.update()
-      return
-    }
     this.setAudience(pick)
+    if (this.cmp && this.s.diff === 'tour') this.startTour() // pinned with diff="tour"
     this.readHash()
     this.update(false)
-  }
-
-  // After a model swap: go back to the selection and flow of before, where they still exist. The
-  // containers opened in place are kept by id, so they stay open wherever the new model has them.
-  keepPlace(prev) {
-    const s = this.s
-    const N = this.m.N
-    // setAudience resets them to the opening ones; a swap keeps the reader's. Ids this option lacks
-    // are kept too, so they open again on a tab that has them. Flow squashing is never reset.
-    s.open = new Set(prev.open)
-    s.node = prev.node && N.has(prev.node) ? prev.node : null
-    s.edge = null
-    s.flow = prev.flow && this.m.flows.some((f) => f.id === prev.flow) ? prev.flow : null
-    s.step = s.flow ? prev.step : 0
   }
 
   setAudience(id) {
     const view = this.views.find((v) => v['unique-id'] === id) || null
     this.s.audience = view ? id : null
-    this.m = parseModel(applyView(this.doc, view))
+    this.m = this.models ? this.models.both : parseModel(applyView(this.doc, view))
     this.$.aud.value = this.s.audience || ''
     // Ids differ between views (hidden nodes, merged connections), so start from the view's opening containers.
     Object.assign(this.s, { open: this.startOpen(), node: null, edge: null, flow: this.startFlow(), step: 0 })
@@ -2142,20 +2125,231 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return this.classList.contains('compact') ? this.$.seqnav : this.$.bar
   }
 
-  // The Changes toggle: with it off, a proposal draws as the system it would build, without
-  // marks and without what it removes. Keep the place, selection and flow where they still exist.
-  showChanges() {
-    if (!this._diff) return
-    this.diff = this.s.changes ? this._diff : null
-    this.doc = this.s.changes ? this._docs.marked : this._docs.plain
-    const view = this.views.find((v) => v['unique-id'] === this.s.audience) || null
-    this.m = parseModel(applyView(this.doc, view))
+  // ---- two points in time (a changes file): which side is on screen, and which model draws it
+
+  // Reads a changes file: what changed, and one model per side. All of them hold the same parts and
+  // connections, so every side lays out the same and nothing moves between them; they differ in whose
+  // flows they have. Returns the document to load.
+  openChanges(file) {
+    this.file = file
+    this.cmp = readChanges(file)
+    this.models = {}
+    let doc
+    for (const side of ['then', 'now', 'both']) {
+      const g = mergeModels(file, this.cmp, side)
+      this.models[side] = parseModel(g.doc)
+      this.marks = { nodes: g.nodes, edges: g.edges }
+      doc = g.doc
+    }
+    this.stops = stopsOf(file, this.cmp)
+    this._opened = new Set() // flows whose changed steps have been unfolded once
+    const fixed = this.getAttribute('diff')
+    // With nothing to walk through, it opens on the map.
+    this._firstDiff = this.stops.length ? DIFFS[0][0] : 'all'
+    this.s.diff = DIFFS.some(([id]) => id === fixed) ? fixed : this._firstDiff
+    return doc
+  }
+
+  // Whose side the diagram shows: 'then', 'now', or 'both' for now with what is gone put back and marked.
+  side() {
+    if (!this.cmp) return null
     const s = this.s
-    if (s.node && !this.m.N.has(s.node)) s.node = null
-    if (s.edge) s.edge = null
-    if (s.flow && !this.m.flows.some((f) => f.id === s.flow)) s.flow = null
-    this.fillPicker()
-    this.$.flows.value = s.flow || ''
+    const status = s.flow && (this.cmp.flows.get(s.flow) || {}).status
+    // Only a flow that changed has two sides to switch between. Any other shows as it is, and one that is gone
+    // as it was, with or without its marks.
+    if (s.flow ? status === 'changed' && s.flowAt === 'then' : s.diff === 'all' && s.at === 'then') return 'then'
+    return this.changesOn() || status === 'removed' ? 'both' : 'now'
+  }
+  // Whether changes are marked in what is on screen: a flow and the map each have their own toggle. The map's
+  // is only there for All changes; the walkthrough always marks them.
+  changesOn() {
+    const s = this.s
+    return s.flow ? s.flowChanges : s.diff === 'tour' || s.changes
+  }
+  // Picks the model for what is about to be drawn. Switching sides in a flow stays at the same point of it.
+  pickModel() {
+    if (!this.cmp) return
+    const s = this.s
+    // A flow opens on the side the map shows, and then has its own: switching it leaves the map's alone.
+    if (s.flow !== this._flowWas) {
+      this._flowWas = s.flow
+      s.flowAt = s.diff === 'all' ? s.at : 'now'
+    }
+    const next = this.models[this.side()]
+    if (next !== this.m) {
+      const f = this.curFlow()
+      const at = f && f.steps[s.step] ? f.steps[s.step].pair : 0
+      this.m = next
+      if (s.flow) this.goPair(at)
+      if (s.node && !next.N.has(s.node)) s.node = null
+      this.fillPicker()
+    }
+    // A changed flow opens with its changed steps showing, however deep they are.
+    if (s.flow && !this._opened.has(s.flow)) {
+      this._opened.add(s.flow)
+      const full = this.fullFlow()
+      const set = new Set(s.unfold.get(s.flow) || [])
+      for (const st of full.steps) if (st.change) for (let p = st.parent; p >= 0; p = full.steps[p].parent) set.add(full.steps[p].num)
+      const cur = this.curFi()
+      s.unfold.set(s.flow, set)
+      this.goStep(cur)
+    }
+  }
+  goPair(pair) {
+    const full = this.fullFlow()
+    let fi = 0
+    for (const st of full.steps) if (st.pair <= pair) fi = st.fi
+    this.goStep(fi)
+  }
+
+  // Not on the side on screen: the place is kept, but nothing is drawn there. A container takes its parts with it.
+  gone(id) {
+    const side = this.side()
+    if (!side) return false
+    const off = (x) => {
+      const m = this.marks.nodes.get(x)
+      return side !== 'both' && !!m && !!m.side && m.side !== side
+    }
+    if (this.m.path(id).some(off)) return true
+    const n = this.m.N.get(id)
+    return !!n.meta['category-group'] && n.children.every(off)
+  }
+  edgeGone(e) {
+    const m = this.marks.edges.get(e.id)
+    if (!m || !m.side) return false
+    return this.side() !== 'both' && m.side !== this.side()
+  }
+  // Takes what isn't on this side out of a view laid out for both.
+  trim(view) {
+    if (!this.cmp || view.kind !== 'level') return view
+    view.ids = view.ids.filter((id) => !this.gone(id))
+    if (view.frames) view.frames = view.frames.filter((f) => !this.gone(f.id))
+    view.links = view.links.map((l) => ({ ...l, edges: l.edges.filter((e) => !this.edgeGone(e)) })).filter((l) => l.edges.length && !this.gone(l.a) && !this.gone(l.b))
+    return view
+  }
+
+  // The map has a panel that lists the changes, where there is room for one and it says more than the view does.
+  listsChanges() {
+    return !!this.cmp && this.s.diff === 'all'
+  }
+  // ---- one change at a time: the stop of the walkthrough, or the one picked from the list of changes
+  stop() {
+    const s = this.s
+    if (!this.cmp || s.flow) return null
+    const i = s.diff === 'tour' ? s.stop : s.spot
+    return i == null ? null : this.stops[i] || null
+  }
+  focused() {
+    const st = this.stop()
+    if (!st) return null
+    if (this._focus && this._focus.st === st && this._focus.m === this.m) return this._focus
+    return (this._focus = this.focusOf(st))
+  }
+  // The parts and connections a stop is about, in the model on screen.
+  focusOf(st) {
+    const nodes = new Set(st.ids.filter((id) => this.m.N.has(id)))
+    const edges = new Set(st.edges.flatMap((id) => [id, id.replace(/::/g, '--') + THEN]))
+    for (const e of this.m.edges) {
+      const m = this.marks.edges.get(e.id)
+      if (m && (nodes.has(e.src) || nodes.has(e.dst) || edges.has(e.relId))) edges.add(e.id)
+    }
+    const ends = new Set(nodes)
+    for (const e of this.m.edges) if (edges.has(e.id)) ends.add(e.src).add(e.dst)
+    return { st, m: this.m, nodes: ends, edges }
+  }
+  // On a map wider than the page, scrolls sideways to what the stop is about, only as far as it takes.
+  showStop() {
+    const st = this.stop()
+    if (st === this._shownStop) return
+    this._shownStop = st
+    const f = this.focused()
+    const { stage, svg } = this.$
+    if (!f || stage.scrollWidth <= stage.clientWidth + 1) return
+    const main = new Set(st.ids.length ? st.ids : f.nodes)
+    const rs = [...svg.querySelectorAll('.node')].filter((el) => main.has(el.dataset.id)).map((el) => el.getBoundingClientRect())
+    if (!rs.length) return
+    const box = stage.getBoundingClientRect()
+    const left = Math.min(...rs.map((r) => r.left)) - box.left - 16
+    const right = Math.max(...rs.map((r) => r.right)) - box.left + 16
+    const by = left < 0 || right - left > box.width ? left : right > box.width ? right - box.width : 0
+    if (by) stage.scrollTo({ left: stage.scrollLeft + by, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  }
+  // Goes to a stop, opening whatever is closed around what it is about.
+  goStop(i) {
+    const s = this.s
+    if (s.diff === 'tour') s.stop = Math.min(Math.max(0, i), this.stops.length - 1)
+    else s.spot = s.spot === i ? null : i
+    s.node = s.edge = null
+    const f = this.focused()
+    if (f) s.open = new Set([...s.open, ...this.around(f)])
+  }
+  around(f) {
+    return [...f.nodes].flatMap((id) => this.m.path(id).slice(0, -1))
+  }
+  // The walkthrough opens with every container any of its stops needs, so the map is laid out once and stays
+  // put: from stop to stop only what is lit changes.
+  startTour() {
+    this.s.open = new Set(this.stops.flatMap((st) => this.around(this.focusOf(st))))
+    this.goStop(this.s.stop || 0)
+  }
+  setDiff(id) {
+    const s = this.s
+    if (s.diff === id || !DIFFS.some(([d]) => d === id)) return
+    Object.assign(s, { node: null, edge: null, spot: null })
+    const was = s.diff
+    s.diff = id
+    if (was === 'tour') s.open = this.startOpen()
+    if (id === 'tour') this.startTour()
+  }
+
+  // The toolbar's last part, on the map: how to show the changes, which side, and in the walkthrough the stop.
+  renderDiffbar() {
+    const { diffbar, flowsides } = this.$
+    const s = this.s
+    // The tabs are about the map, so a flow has none. One that changed keeps the switch between its two sides.
+    const twoSided = !!this.cmp && !!s.flow && (this.cmp.flows.get(s.flow) || {}).status === 'changed'
+    diffbar.hidden = !this.cmp || !!s.flow
+    flowsides.hidden = !twoSided
+    if (!this.cmp) return
+    const { from, to } = this.file
+    const btn = (act, id, text, on, title) => `<button type="button" data-act="${act}" data-id="${id}" aria-pressed="${on}"${title ? ` title="${esc(title)}"` : ''} data-text="${esc(text)}">${esc(text)}</button>`
+    // Each side names its day, where the file knows it (two models with no repository have none).
+    const day = (name, p) => (p && p.date ? `${name}: ${dayOf(p.day || p.date)}` : name)
+    const sides = (at) => btn('at', 'then', day('Then', from), at === 'then') + btn('at', 'now', day('Now', to), at !== 'then')
+    if (twoSided) this.redraw(flowsides, sides(s.flowAt))
+    if (s.flow) return
+    // A tab per way of showing changes, and under them the controls of the one that is open.
+    const tabs = this.hasAttribute('diff') ? '' : `<div class="difftabs" role="group" aria-label="How to show the changes">${DIFFS.map(([id, text, title]) => btn('diff', id, text, s.diff === id, title)).join('')}</div>`
+    const point = s.diff === 'all' ? `<div class="toggles" role="group" aria-label="Point in time">${sides(s.at)}</div>` : ''
+    let tour = ''
+    if (s.diff === 'tour') {
+      const st = this.stops[s.stop || 0]
+      const i = s.stop || 0
+      tour = st
+        ? `<div class="tour"><div class="tour-text" aria-live="polite">${this.stops.map((x, k) => `<div${k === i ? ' class="on"' : ''}><p>${leadOf(x.text)}</p>${this.stopLinks(x)}</div>`).join('')}</div><div class="seqnav" role="group" aria-label="Changes">${stepButtons(`${i + 1} / ${this.stops.length}`, i === 0, i === this.stops.length - 1)}</div></div>`
+        : `<p class="muted">Nothing to walk through: the architecture is the same.</p>`
+    }
+    this.redraw(diffbar, `${tabs}<div class="diffrow">${point}${tour}</div>`)
+  }
+  // Puts new buttons in a bar, only when they differ. If one of the old ones had the focus, its successor gets it.
+  redraw(bar, html) {
+    if (bar._html === html) return
+    bar._html = html
+    const at = bar.contains(this.shadowRoot.activeElement) && this.shadowRoot.activeElement
+    const label = at && at.getAttribute('aria-label')
+    bar.innerHTML = html
+    if (at) (label ? bar.querySelector(`[aria-label="${label}"]:not(:disabled)`) : bar.querySelector(`[data-act="${at.dataset.act}"][data-id="${at.dataset.id}"]`))?.focus({ preventScroll: true })
+  }
+  onDiffbar(e) {
+    const b = e.target.closest('[data-act], [data-go]')
+    if (!b) return
+    e.preventDefault()
+    const { act, id, go } = b.dataset
+    if (go) this.goStop((this.s.stop || 0) + (go === '__next' ? 1 : -1))
+    else if (act === 'diff') this.setDiff(id)
+    else if (act === 'at') this.s[this.s.flow ? 'flowAt' : 'at'] = id
+    else if (act === 'flow') this.openFlow(id)
+    this.update()
   }
 
   // The containers the map opens with: the view="…" attribute, else metadata.start (which applyView
@@ -2180,44 +2374,6 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (id && this.m.N.has(id)) for (const p of this.m.path(id).slice(0, -1)) this.s.open.add(p)
   }
 
-  // The union of the base and every option, in the current audience view, with what any option
-  // changes counted as changed (so a changed store shows on every tab, where one option needs it).
-  // Only while Changes is on: with it off, an option is drawn as built, on its own compact layout.
-  unionModel() {
-    if (!this._group || !this._group.length || !this._gbase || (this._diff && !this.s.changes)) return null
-    const key = this.s.audience || ''
-    if (!this._um || this._um.key !== key) {
-      const base = this._gbase
-      const fulls = this._group.map((o) => (isPatch(o) ? applyPatch(base, o).doc : o))
-      const nodes = new Map()
-      for (const f of fulls) for (const [id, st] of diffModels(base, f).nodes) if (st !== 'same') nodes.set(id, 'changed')
-      const { doc, aliases } = unionDoc(base, fulls)
-      for (const al of aliases) for (const [id, a] of al) if (nodes.has(id)) nodes.set(a, 'changed')
-      const view = this.views.find((v) => v['unique-id'] === this.s.audience) || null
-      this._um = { key, m: parseModel(applyView(doc, view)), diff: { nodes, rels: new Map() }, aliases }
-    }
-    // This option's regrouped nodes, mapped to their own copies in the union.
-    this._um.alias = this._um.aliases[this._group.indexOf(this._model)] || new Map()
-    return this._um
-  }
-  // Build a view of the current option, placed where the same view sits in the union of all options.
-  pinned(build) {
-    const own = build()
-    const u = this.unionModel()
-    if (!u) return own
-    const keep = { m: this.m, diff: this.diff }
-    let uni
-    try {
-      this.m = u.m
-      this.diff = u.diff
-      uni = build()
-    } finally {
-      this.m = keep.m
-      this.diff = keep.diff
-    }
-    return pinView(own, uni, u.alias) || own
-  }
-
   // ---- URL hash state
   readHash() {
     if (!this.hasAttribute('deep-links') || !this.m) return false
@@ -2229,21 +2385,36 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const v = p.get(k)
       return v && this.m.N.has(v) ? v : null
     }
+    if (this.cmp) {
+      // A link to the map's Then side can only mean All changes.
+      const d = p.get('calmview-diff') || (p.get('calmview-at') === 'then' && !p.get('calmview-flow') ? 'all' : '')
+      if (d && !this.hasAttribute('diff')) this.setDiff(d)
+      // Under an open flow it is the flow's side, else the map's.
+      this.s[p.get('calmview-flow') ? 'flowAt' : 'at'] = p.get('calmview-at') === 'then' ? 'then' : 'now'
+      if (this.s.diff === 'tour') this.goStop((parseInt(p.get('calmview-stop'), 10) || 1) - 1)
+    }
+    const opened = this.s.open
     this.s.node = id('calmview-node')
     const f = p.get('calmview-flow')
     this.s.flow = f && this.m.flows.some((x) => x.id === f) ? f : null
+    if (this.cmp) {
+      // Steps are numbered apart on each side, so read the number on the one it was written for.
+      this._flowWas = this.s.flow
+      this.m = this.models[this.side()]
+      this.fillPicker()
+    }
     this.readSteps(p.get('calmview-step'), p.get('calmview-unfold'))
     // Containers opened in place on the map; without calmview-open, the opening ones. Older links
     // still work: calmview-view=<id> (a drilled-into level) opens that container and the ones around
     // it, and calmview-expand=1 (Expand all) opens every container.
-    this.s.open = p.has('calmview-open') ? new Set((p.get('calmview-open') || '').split(',').filter(Boolean)) : this.startOpen()
+    this.s.open = p.has('calmview-open') ? new Set((p.get('calmview-open') || '').split(',').filter(Boolean)) : this.cmp ? opened : this.startOpen()
     const view = id('calmview-view')
     if (view && this.m.N.get(view).children.length) for (const c of this.m.path(view)) this.s.open.add(c)
     if (p.get('calmview-expand') === '1') for (const n of this.m.N.values()) if (n.children.length) this.s.open.add(n.id)
     // A linked node is shown: the containers around it open.
     this.reveal(this.s.node)
     // The reader's squashing on top of each flow's own list: "a,-b" squashes a and opens b. Ids this
-    // model lacks are kept, so they still apply after a switch to a proposal option that has them.
+    // model lacks are kept, so they still apply in a view that has them.
     const sq = (p.get('calmview-squash') || '').split(',').filter(Boolean)
     this.s.squash = { on: new Set(sq.filter((x) => !x.startsWith('-'))), off: new Set(sq.filter((x) => x.startsWith('-')).map((x) => x.slice(1))) }
     return true
@@ -2264,13 +2435,18 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   }
   writeHash() {
     if (!this.hasAttribute('deep-links')) return
-    // Keep the page's own hash parts (e.g. a heading anchor, or a proposal page's calmview-option) exactly
+    // Keep the page's own hash parts (e.g. a heading anchor, say) exactly
     // as they were; only rewrite the calmview-* keys the map owns.
-    const own = /^calmview-(audience|view|node|flow|step|unfold|expand|open|squash)(=|$)/
+    const own = /^calmview-(audience|view|node|flow|step|unfold|expand|open|squash|diff|at|stop)(=|$)/
     const keep = location.hash.slice(1).split('&').filter((part) => part && !own.test(part))
     const p = new URLSearchParams()
     if (this.s.audience && !this.getAttribute('audience')) p.set('calmview-audience', this.s.audience)
     if (this.s.node) p.set('calmview-node', this.s.node)
+    if (this.cmp) {
+      if (this.s.diff !== this._firstDiff && !this.hasAttribute('diff')) p.set('calmview-diff', this.s.diff)
+      if (this.side() === 'then') p.set('calmview-at', 'then')
+      if (this.s.diff === 'tour') p.set('calmview-stop', String((this.s.stop || 0) + 1))
+    }
     if (this.s.flow) {
       p.set('calmview-flow', this.s.flow)
       const f = this.curFlow()
@@ -2283,7 +2459,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // Written only when it differs from the opening containers; empty when the reader closed them all.
     const start = this.startOpen()
     const same = start.size === this.s.open.size && [...start].every((c) => this.s.open.has(c))
-    if (!same) p.set('calmview-open', [...this.s.open].join(','))
+    if (!same && !(this.cmp && this.s.diff === 'tour')) p.set('calmview-open', [...this.s.open].join(','))
     const sq = [...this.s.squash.on, ...[...this.s.squash.off].map((x) => '-' + x)]
     if (sq.length) p.set('calmview-squash', sq.join(','))
     const h = [...keep, p.toString()].filter(Boolean).join('&')
@@ -2299,6 +2475,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   openFlow(id) {
     Object.assign(this.s, { flow: id, step: 0, node: null, edge: null })
     this._shownStep = null
+    this.s.spot = null
   }
 
   // The step buttons, the exit button and, with a single flow, the button that opens it.
@@ -2313,41 +2490,40 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.update()
   }
 
-  // ---- proposal diff: what this option does to a node or a link, against the base
-  // The node's own change only (the sequence view marks just these).
+  // ---- what changed, as marked on the diagram
+  marked() {
+    return !!this.cmp && this.changesOn()
+  }
+  // The part's own change only (the sequence view marks just these): added, removed or changed.
   dOwn(id) {
-    if (!this.diff) return null
-    const st = this.diff.nodes.get(id)
-    return st && st !== 'same' ? st : null
+    if (!this.marked()) return null
+    const m = this.marks.nodes.get(id)
+    return (m && m.status) || null
   }
-  // The map also marks containers with a change somewhere inside.
+  // The map also marks closed containers with a change somewhere inside.
   dNode(id) {
-    if (!this.diff) return null
-    return this.dOwn(id) || (this.dInside().has(id) ? 'inside' : null)
+    return this.dOwn(id) || (this.marked() && !this.focused() && this.dInside().has(id) ? 'inside' : null)
   }
-  // Containers with a change somewhere inside: a new, changed or removed part, or a changed connection between parts.
   dInside() {
     if (this.m._dInside) return this.m._dInside
     const set = new Set()
-    const mark = (id) => {
-      for (const p of this.m.path(id).slice(0, -1)) set.add(p)
-    }
-    for (const [id, st] of this.diff.nodes) if (st !== 'same' && this.m.N.has(id)) mark(id)
+    for (const id of this.marks.nodes.keys()) if (this.m.N.has(id)) for (const p of this.m.path(id).slice(0, -1)) set.add(p)
     for (const e of this.m.edges) {
-      if ((this.diff.rels.get(e.relId) || 'same') === 'same') continue
-      const a = this.m.path(e.src)
+      if (!(this.marks.edges.get(e.id) || {}).status) continue
       const b = this.m.path(e.dst)
-      for (const p of a) if (b.includes(p)) set.add(p)
+      for (const p of this.m.path(e.src)) if (b.includes(p)) set.add(p)
     }
-    this.m._dInside = set
-    return set
+    return (this.m._dInside = set)
   }
   dEdges(es) {
-    if (!this.diff) return null
-    const sts = es.map((e) => this.diff.rels.get(e.relId) || 'same')
+    if (!this.marked()) return null
+    const f = this.focused()
+    if (f) es = es.filter((e) => f.edges.has(e.id))
+    if (!es.length) return 'away'
+    const sts = es.map((e) => (this.marks.edges.get(e.id) || {}).status)
     if (sts.every((x) => x === 'added')) return 'added'
     if (sts.every((x) => x === 'removed')) return 'removed'
-    return sts.some((x) => x !== 'same') ? 'changed' : null
+    return sts.some(Boolean) ? 'changed' : null
   }
 
   // ---- visibility helpers
@@ -2359,13 +2535,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // so it keeps the outer columns and the grey fill.
   isExternal(n) {
     if (n.type === 'actor' || n.meta['view-internal']) return false
-    if (this.diff && this.diff.nodes.get(n.id) === 'added') return false
     if (n.children.length) return n.children.every((c) => this.isExternal(this.m.N.get(c)))
     if (n.details['detailed-architecture']) return true
     return this.m.anySources ? !(Array.isArray(n.meta.sources) && n.meta.sources.length) : false
   }
   shown(id) {
-    const changed = this.diff && (this.diff.nodes.get(id) || 'same') !== 'same'
+    const changed = this.cmp && this.marks.nodes.has(id)
     return this.s.infra || changed || !this.isInfra(id)
   }
 
@@ -2625,8 +2800,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   }
 
   // The containers drawn as one lifeline in this flow: the reader's choice for it, else the flow's own list.
-  // The reader's choices are not tied to one flow, so they hold across flows, audiences and proposal
-  // options: a band squashed or opened stays that way wherever it shows up.
+  // The reader's choices are not tied to one flow, so they hold across flows, audiences and both
+  // sides of a change: a band squashed or opened stays that way wherever it shows up.
   squashed(flow) {
     const { on, off } = this.s.squash
     return new Set([...(flow.squash || []), ...on].filter((id) => !off.has(id) && this.m.N.has(id) && this.m.N.get(id).children.length))
@@ -2672,10 +2847,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const f = this.curFlow()
     return f && f.steps[this.s.step] ? f.steps[this.s.step].fi : 0
   }
-  // Details is one button for two panels: a proposal's summary, shown from the start, and a flow
+  // Details is one button for two panels: the list of changes, shown from the start, and a flow
   // step's details, hidden until asked for so that opening a flow doesn't shift the diagram.
+  // Changes is two settings as well: hiding the marks in a flow leaves them on the map, and the other way round.
   toggleKey(b) {
-    return b.dataset.t === 'details' && this.s.flow ? 'stepDetails' : b.dataset.t
+    return (this.s.flow && { details: 'stepDetails', changes: 'flowChanges' }[b.dataset.t]) || b.dataset.t
   }
   // A step's details mark: shows that step's details, or hides them when they are the ones showing.
   toggleStepDetails(i) {
@@ -2708,17 +2884,39 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   }
 
   toggleSquash(id) {
-    const flow = this.m.flows.find((f) => f.id === this.s.flow)
+    const flow = this.fullFlow()
     if (!flow) return
+    this.setSquash(flow, id, !this.squashed(flow).has(id))
+    this.update()
+  }
+  setSquash(flow, id, squash) {
     const { on, off } = this.s.squash
-    const squash = !this.squashed(flow).has(id)
     // Back to a flow's own setting drops the override; otherwise record which way the reader went.
     on.delete(id)
     off.delete(id)
     const dflt = (flow.squash || []).includes(id)
     if (squash && !dflt) on.add(id)
     if (!squash && dflt) off.add(id)
+  }
+
+  // Every container a flow can draw as a band: those around its stops, on folded steps too.
+  flowBands(flow) {
+    const stops = this.flowHops(flow).flatMap((h) => [h.from, h.to])
+    return [...new Set(stops.flatMap((id) => this.m.path(id).slice(0, -1)))].filter((id) => !this.m.N.get(id).meta['category-group'])
+  }
+  // Squashes every band of the open flow and folds all its steps. The current step stays, or moves
+  // up to the step it was folded into.
+  collapseAll() {
+    const full = this.fullFlow()
+    if (!full) return
+    const cur = this.curFi()
+    for (const id of this.flowBands(full)) this.setSquash(full, id, true)
+    this.s.allSteps = false
+    this.s.unfold.delete(full.id)
+    this.goStep(cur)
     this.update()
+    // The button is now disabled, and would swallow the arrow keys if it kept the focus.
+    this.focus({ preventScroll: true })
   }
 
   flowHops(flow) {
@@ -2844,7 +3042,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const span = Math.abs(a.cx - b.cx)
       // At least step-width wide, so short hops still read in one or two lines; never wider than the diagram.
       const lw = Math.min(Math.max(stepW, span - 16), Math.max(270, W - 4))
-      const text = `${h.step.num || h.i + 1}. ${h.step.desc || `${N.get(h.from).name} → ${N.get(h.to).name}`}`
+      const text = `${h.step.change === 'removed' ? '' : `${h.step.num || h.i + 1}. `}${h.step.desc || `${N.get(h.from).name} → ${N.get(h.to).name}`}`
       // Step text gets three lines; node names stay at two.
       const lines = wrap(text, Math.floor(lw / SCH), Math.floor(lw / SCH), 3)
       const tw = Math.max(...lines.map((l) => l.length)) * SCH
@@ -2916,7 +3114,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (active && (active.from === id || active.to === id)) cls += ' active'
       const nd = this.dOwn(id)
       if (nd) cls += ` d-${nd}`
-      else if (this.diff) cls += ' d-same'
+      else if (this.marked()) cls += ' d-same'
       // A squashed container's head is drawn as a stack, and clicking it opens the band again.
       const sqa = squashed ? ` data-squash="${esc(id)}" tabindex="0" role="button"` : ''
       const label = n.name + (squashed ? ', squashed; press to show its parts' : '') + (nd ? `, ${DIFF_WORDS[nd]}` : '')
@@ -2933,6 +3131,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const ay = r.y + r.h - 12 - (r.proto && r.from !== r.to ? 12 : 0)
       const async = this.m.brokers.has(r.from) || this.m.brokers.has(r.to)
       let cls = 'edge seq-msg' + (async ? ' async' : '') + ((r.step.depth || 1) > 1 ? ' deep' : '')
+      const chg = this.marked() ? { gone: 'removed' }[r.step.change] || r.step.change : ''
+      if (chg) cls += ` c-${chg}`
       let marker = 'mk'
       if (r.i === s.step) {
         cls += ' active'
@@ -2972,7 +3172,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       // The plate's size is estimated here and fitted to the drawn text below.
       const tw = Math.max(...r.lines.map((l) => l.length)) * 6.6
       out.push(`<g class="${cls}" data-step="${r.i}" tabindex="-1" aria-label="${esc(r.lines.join(' '))}">
-        <title>${esc(r.full)}</title><rect class="hit-row" x="${-pad / 2}" y="${r1(r.y)}" width="${r1(view.W + pad)}" height="${r1(r.h)}"/>
+        <title>${esc(chg ? `${r.full} (${chg})` : r.full)}</title>${chg ? `<rect class="chg-row" x="${-pad / 2}" y="${r1(r.y)}" width="${r1(view.W + pad)}" height="${r1(r.h)}" rx="4"/><rect class="chg" x="${-pad / 2}" y="${r1(r.y)}" width="3" height="${r1(r.h)}"/>` : ''}<rect class="hit-row" x="${-pad / 2}" y="${r1(r.y)}" width="${r1(view.W + pad)}" height="${r1(r.h)}"/>
         <rect class="plate" x="${r1(r.lx - tw / 2 - PLATE)}" y="${r1(ty - 11 - PLATE / 2)}" width="${r1(tw + PLATE * 2)}" height="${r1(r.lines.length * LINE + PLATE)}" rx="4"/>
         <path class="line" d="${trimEnd(d, MK_TRIM)}" marker-end="url(#${marker})"/>${fold}
         <text class="seq-label" text-anchor="middle">${label}</text>${info}${r.proto ? (r.from === r.to ? `<text class="seq-proto" x="${r1(r.ax + (fold ? 60 : 38))}" y="${r1(ay - 6)}">${esc(r.proto)}</text>` : `<text class="seq-proto" x="${r1((r.ax + r.bx) / 2)}" y="${r1(ay + 14)}" text-anchor="middle">${esc(r.proto)}</text>`) : ''}</g>`)
@@ -3014,6 +3214,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     labelFont = getComputedStyle(this).fontFamily || labelFont
     if (!this.m) return
     this.hideTip()
+    this.pickModel()
     const hadFocus = !!this.shadowRoot.activeElement
     const before = this.place()
     const wasDocked = this.docked()
@@ -3028,16 +3229,22 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.renderTitle(flow)
     const seq = !!flow
     this.classList.toggle('seq', seq)
-    const view = seq ? this.buildSeq(flow) : this.pinned(() => this.buildLevel(null))
+    const view = seq ? this.buildSeq(flow) : this.trim(this.buildLevel(null))
     this.view = view
+    this.renderDiffbar()
     // A flow draws every stop it uses, so Infrastructure does nothing there and doesn't show.
     this.$.toggles.querySelector('button[data-t="infra"]').hidden = !!flow
     // Details only shows where there is a side panel to hide: a flow whose steps have details, or
-    // a proposal's map, whose panel sums up the option.
+    // a map with changes on it, whose panel lists them.
     const det = this.$.toggles.querySelector('button[data-t="details"]')
-    det.hidden = flow ? !full.steps.some(hasDetails) : !this._diff
+    det.hidden = flow ? !full.steps.some(hasDetails) : !this.listsChanges()
+    this.$.toggles.querySelector('button[data-t="changes"]').hidden = !this.cmp || (this.s.diff !== 'all' && !flow)
     this.$.toggles.querySelector('button[data-t="allSteps"]').hidden = !(flow && flow.deep)
-    det.title = flow ? "Show the current step's details in a side panel: what it sends" : 'Show the side panel that sums up this option'
+    // Collapse all only shows for a flow with bands or deeper steps. With nothing left open it is
+    // disabled rather than hidden, so the toolbar doesn't shift.
+    this.$.collapse.hidden = !(flow && (flow.deep || this.flowBands(full).length))
+    this.$.collapse.disabled = !(seq && (view.frames.length || view.rows.some((r) => r.fold && r.fold.open)))
+    det.title = flow ? "Show the current step's details in a side panel: what it sends" : 'Show the side panel that lists what changed'
     if (seq) this.renderSeq(view, flow)
     else this.renderSvg(view)
     this.renderPanel(view, flow)
@@ -3058,6 +3265,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       }
     }
     this.showSelection()
+    this.showStop()
     this.renderCard(view, write)
     this.glide(before)
     if (before) this.openPanel(wasDocked)
@@ -3229,6 +3437,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
     // An open container has no arrows of its own, so selecting one brings out what is in it instead: its
     // parts stay as they are, the arrows between them light up and everything outside it steps back.
+    const focus = this.focused()
     const opened = !!sel && (view.frames || []).some((f) => f.id === sel)
     const inside = (id) => opened && id !== sel && this.m.path(id).includes(sel)
 
@@ -3241,8 +3450,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         let cls = 'frame'
         if (this.isExternal(n)) cls += ' external'
         if (sel === f.id) cls += ' selected'
-        const fd = this.dNode(f.id)
+        const fd = this.dOwn(f.id)
         if (fd) cls += ` d-${fd}`
+        if (focus && ![...focus.nodes].some((id) => this.m.path(id).includes(f.id))) cls += ' away'
         out.push(`<g class="${cls}" data-id="${esc(f.id)}" data-frame="1" tabindex="0" role="button" aria-label="${esc(f.title || n.name)}">
           <rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="22"/></g>`)
       }
@@ -3266,7 +3476,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const before = this.looks()
     const strands = (view.strands = this.strands(view))
     const async = (l) => l.edges.every((e) => this.m.brokers.has(e.dst) || this.m.brokers.has(e.src))
-    const rest = new Map() // the resting lines, by how a proposal marks them
+    const rest = new Map() // the resting lines, by how their change is marked
     const wires = []
     const hits = []
     for (const t of strands) {
@@ -3306,11 +3516,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       else if (sel && !neighbours.has(id)) cls += ' dim'
       const nd = this.dNode(id)
       if (nd) cls += ` d-${nd}`
-      else if (this.diff) cls += ' d-same'
+      else if (this.marked()) cls += ' d-same'
+      if (focus && !focus.nodes.has(id)) cls += ' away'
       // A container at this level opens in place on click (its stacked box says it has parts); one
       // from another level (a ghost) goes there.
       const label = (container ? `${n.name}, ${n.children.length} parts, ${ghost ? 'go into it' : 'open here'}` : n.name) + (nd ? `, ${DIFF_WORDS[nd]}` : '')
-      out.push(`<g class="${cls}" data-id="${esc(id)}" tabindex="0" role="button" aria-label="${esc(label)}"${container && !ghost ? ' aria-expanded="false"' : ''}>${shape(n, b, container, this.m.brokers.has(id))}${text(n, b, lines)}${nd ? badge(nd, b) : ''}</g>`)
+      out.push(`<g class="${cls}" data-id="${esc(id)}" tabindex="0" role="button" aria-label="${esc(label)}"${container && !ghost ? ' aria-expanded="false"' : ''}>${shape(n, b, container, this.m.brokers.has(id))}${text(n, b, lines)}${nd && !(focus && !focus.nodes.has(id)) ? badge(nd, b) : ''}</g>`)
     }
 
     if (!view.ids.length) {
@@ -3357,9 +3568,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // clicks stay smooth.
   looks() {
     const out = new Map()
-    for (const el of this.$.svg.querySelectorAll('.wire, .rest')) {
+    // In the walkthrough the boxes fade too, as it goes from one stop to the next.
+    for (const el of this.$.svg.querySelectorAll(this.s.diff === 'tour' ? '.wire, .rest, .node, .frame' : '.wire, .rest')) {
       const c = getComputedStyle(el)
-      out.set(el.dataset.link || el.getAttribute('class'), { el, opacity: c.opacity, stroke: c.stroke })
+      out.set(el.dataset.link || (el.dataset.id ? `${el.classList[0]} ${el.dataset.id} ${el.childElementCount}` : el.getAttribute('class')), { el, opacity: c.opacity, stroke: c.stroke })
     }
     return out
   }
@@ -3471,14 +3683,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (small && !this.$.resize.hidden && room >= 260) this.$.panel.style.setProperty('--_pfit', `${Math.floor(room)}px`)
     else this.$.panel.style.removeProperty('--_pfit')
     // The diagram is sized and centred in the width it has with no panel open, so opening or closing one
-    // changes neither its size nor its place: the panel covers its right side (see showSelection). Except on
-    // a proposal's map with Details on, where a panel is always open with its summary:
-    // there the diagram is sized beside the panel, so that the whole map shows.
+    // changes neither its size nor its place: the panel covers its right side (see showSelection and showStop).
     const docked = this.docked()
+    this.sizeList()
     const stage = this.$.stage
     const beside = this.$.body.clientWidth - this.$.panel.offsetWidth - 16
-    const always = !this.s.flow && this._diff && this.s.details
-    const full = !docked ? stage.clientWidth : always ? beside : this.$.body.clientWidth
+    const full = docked ? this.$.body.clientWidth : stage.clientWidth
     const avail = Math.max(200, full - 2)
     const scale = Math.max(floor, Math.min(1, avail / this._dims.w))
     const w = String(Math.round(this._dims.w * scale))
@@ -3513,6 +3723,17 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.heads.scrollLeft = this.$.stage.scrollLeft
     this.sizeTail(vh)
     this.pinPhase()
+  }
+
+  // The list of changes beside the map is as tall as the window has room for under the toolbar, whatever is in
+  // it, and scrolls on its own. Measured from where the panel starts in the page, so scrolling doesn't change it.
+  sizeList() {
+    const p = this.$.panel
+    if (!p.classList.contains('list') || this.classList.contains('narrow')) return p.style.removeProperty('--_list-h')
+    if (!this.docked()) return // sliding out: it keeps its height
+    const box = this.scroller()
+    const top = p.getBoundingClientRect().top + (box ? box.scrollTop - box.getBoundingClientRect().top : window.scrollY)
+    p.style.setProperty('--_list-h', `${Math.max(320, Math.floor((box ? box.clientHeight : window.innerHeight) - top - 24))}px`)
   }
 
   // Room below the steps, so the last step can still scroll up to just under the pinned heads. Beside a
@@ -3589,13 +3810,22 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     let html = ''
     if (seq) {
       if (this.s.stepDetails && flow && this.fullFlow().steps.some(hasDetails)) html = this.stepPanel(flow)
-    } else if (this._diff && this.s.details) html = this.proposalPanel()
+    } else if (this.listsChanges() && this.s.details) html = this.changesPanel()
     if (!html && same && this.docked()) return this.closePanel()
     if (!html && this._leaving && same) return
     this.endSlide()
     p.hidden = this.$.resize.hidden = !html
     p.parentElement.classList.toggle('docked', !!html)
+    const list = !seq && !!html
+    const old = list && p.classList.contains('list') ? p.querySelector('.pin') : null
+    p.classList.toggle('list', list)
+    // The list of changes keeps where it was scrolled, and the focus on the row or link that was used.
+    const at = old && { top: old.scrollTop, focus: old.contains(this.shadowRoot.activeElement) && [...old.querySelectorAll('button, a')].indexOf(this.shadowRoot.activeElement) }
     p.innerHTML = html && `<div class="pin">${html}</div>`
+    if (at) {
+      p.firstElementChild.scrollTop = at.top
+      if (at.focus !== false) p.querySelectorAll('button, a')[at.focus]?.focus({ preventScroll: true })
+    }
     // A new step starts at the top of its details.
     if (html && seq) p.firstElementChild.scrollTop = 0
   }
@@ -3739,54 +3969,57 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return `${repo}/blob/${encodeURIComponent(ref)}/${path.split('/').map(encodeURIComponent).join('/')}${anchor ? '#' + anchor : ''}`
   }
 
-  // On the map, a proposal shows what it is: the idea, one sentence per bullet, its
-  // trade-offs and the flows it touches. The map's diff marks already show what it changes.
-  proposalPanel() {
-    const P = this.proposal || {}
-    const opt = P.option || {}
-    const parts = [`<div class="phead"><h3>${esc(opt.name || this.m.name)}</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">${CROSS}</button></div>`]
-    const points = P.summary ? String(P.summary).split(/(?<=[.!?])\s+(?=[A-Z])/).filter(Boolean) : []
-    if (points.length) parts.push(`<ul>${points.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`)
-    // Trade-offs are written "Pro: …", "Con: …", "Risk: …"; each kind gets its own subtitle, and a
-    // line with no known prefix goes under Other.
-    if (Array.isArray(P.tradeoffs) && P.tradeoffs.length) {
-      const kinds = { pro: 'Pros', con: 'Cons', risk: 'Risks', other: 'Other' }
-      const groups = { pro: [], con: [], risk: [], other: [] }
-      for (const t of P.tradeoffs) {
-        const m = String(t).match(/^\s*(pro|con|risk)s?\s*:\s*/i)
-        const rest = String(t).slice(m ? m[0].length : 0)
-        if (m) groups[m[1].toLowerCase()].push(rest.charAt(0).toUpperCase() + rest.slice(1))
-        else groups.other.push(String(t))
-      }
-      parts.push(`<h4>Trade-offs</h4>`)
-      for (const k of Object.keys(kinds)) if (groups[k].length) parts.push(`<h5>${kinds[k]}</h5><ul>${groups[k].map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`)
+  // ---- what changed, in words
+
+  // A commit of the range as a link, with its pull request when its subject names one.
+  commitLink(hash) {
+    const c = (this.file.commits || {})[hash] || {}
+    const repo = String(metaOf(this.file.now).repository || '').replace(/\/$/, '')
+    const web = /^https?:\/\//.test(repo)
+    const a = (path, text) => (web ? `<a href="${esc(`${repo}/${path}`)}" target="_blank" rel="noopener"${c.subject ? ` title="${esc(c.subject)}"` : ''}>${esc(text)}</a>` : `<span title="${esc(c.subject || '')}">${esc(text)}</span>`)
+    return c.pr ? a(`pull/${c.pr}`, `#${c.pr}`) : a(`commit/${hash}`, hash.slice(0, 7))
+  }
+  stopLinks(st) {
+    const flows = st.flows.map((id) => `<a href="#" data-act="flow" data-id="${esc(id)}">Flow: ${esc(this.flowName(id))}</a>`)
+    const links = [...flows, ...st.commits.map((h) => this.commitLink(h))]
+    return links.length ? `<p class="links">${links.join('')}</p>` : ''
+  }
+  flowName(id) {
+    const c = this.cmp.flows.get(id)
+    const f = (c && (c.after || c.before)) || this.cmp.B.flows.find((x) => x.id === id)
+    return f ? f.name : id
+  }
+
+  // With nothing selected, the side panel lists the changes: the headlines, the flows, and how much
+  // changed outside the map.
+  changesPanel() {
+    const { cmp, file, stops } = this
+    const s = this.s
+    const parts = [`<div class="phead"><h3>All changes</h3><button type="button" class="close" data-act="hide-details" aria-label="Hide details" title="Hide details">${CROSS}</button></div>`]
+    if (!stops.length) parts.push(`<p>The architecture is the same at both points.</p>`)
+    else parts.push(`<ol class="stops">${stops.map((st, i) => `<li><button type="button" data-act="stop" data-id="${i}" aria-pressed="${s.spot === i}">${leadOf(st.text)}</button>${this.stopLinks(st)}</li>`).join('')}</ol>`)
+    const flows = [...cmp.flows].filter(([, c]) => c.status !== 'reworded')
+    if (flows.length) parts.push(`<h4>Flows</h4><ul class="plain">${flows.map(([id, c]) => `<li><span class="dchip ${c.status}">${c.status}</span><a href="#" data-act="flow" data-id="${esc(id)}">${esc(this.flowName(id))}</a> <span class="muted">${esc(stepCount(c))}</span></li>`).join('')}</ul>`)
+    const n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`
+    const off = Object.entries(file.unplaced || {}).sort((a, b) => b[1] - a[1])
+    if (off.length) {
+      const total = off.reduce((t, [, k]) => t + k, 0)
+      parts.push(`<h4>Not on the map</h4><p>${n(total, 'changed file')}: ${off.slice(0, 4).map(([k, v]) => `${esc(k)} (${v})`).join(', ')}${off.length > 4 ? ' and others' : ''}.</p>`)
     }
-    if (P.decision) parts.push(`<h4>Decision</h4><p>${esc(P.decision)}</p>`)
-    const flows = [...this._diff.flows].filter(([, st]) => st !== 'same')
-    if (flows.length) {
-      parts.push(`<h4>Flows</h4><ul class="dlist">`)
-      for (const [id, st] of flows) {
-        const f = this.m.flows.find((x) => x.id === id)
-        if (f) parts.push(`<li><span class="dchip ${st}">${st}</span><a href="#" data-act="flow" data-id="${esc(id)}">${esc(f.name)}</a> <span class="muted">${f.steps.length} steps</span></li>`)
-      }
-      parts.push(`</ul>`)
-    }
+    if (cmp.corrections.length) parts.push(`<p class="muted">${n(cmp.corrections.length, 'difference')} left unmarked: no changed file explains ${cmp.corrections.length === 1 ? 'it, so it comes' : 'them, so they come'} from the model being corrected.</p>`)
     return parts.join('')
   }
 
-  // What the option does to this node, with the old value of each changed field.
-  diffNote(n) {
-    const st = this.dNode(n.id)
-    if (!st) return ''
-    if (st === 'added') return `<p><span class="dchip added">added</span><span class="muted">new in this option</span></p>`
-    if (st === 'removed') return `<p><span class="dchip removed">removed</span><span class="muted">gone in this option</span></p>`
-    if (st === 'inside') return `<p><span class="dchip inside">changes inside</span></p>`
-    const before = this.diff.before.nodes.get(n.id)
-    const fields = changedFields(before, n.raw)
-    const was = fields.includes('description') ? `<p class="was">${esc(before.description)}</p>` : ''
-    return `<p><span class="dchip changed">changed</span><span class="muted">${esc(fields.join(', '))}</span></p>${was}`
+  // What happened to a part, at the top of its card, with the old value of each fact that changed.
+  diffNote(id) {
+    const m = this.marks.nodes.get(id)
+    if (!m) return this.dInside().has(id) ? `<p><span class="dchip changed">changes inside</span></p>` : ''
+    return `<p><span class="dchip ${m.status}">${m.status}</span></p>${this.factRows(m.what)}`
   }
-
+  factRows(what) {
+    const rows = what.filter((w) => w.field !== 'steps')
+    return rows.length ? `<dl class="facts">${rows.map((w) => `<dt>${esc(w.field)}</dt><dd>${w.before ? `<del>${esc(w.before)}</del>` : ''}${w.before && w.after ? ' → ' : ''}${w.after ? `<ins>${esc(w.after)}</ins>` : ''}</dd>`).join('')}</dl>` : ''
+  }
   kindLabel(n) {
     if (n.meta.kind === 'domain') return 'domain'
     if (n.meta['view-internal']) return `${n.meta['hidden-components']} components combined`
@@ -3923,7 +4156,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   nodeCard(n) {
     const { N, edges } = this.m
     const parts = [`<div class="phead"><h3>${esc(n.name)}<span class="chip">${esc(this.kindLabel(n))}</span></h3><button type="button" class="close" data-act="close" aria-label="Close">${CROSS}</button></div>`]
-    if (this.diff) parts.push(this.diffNote(n))
+    if (this.marked()) parts.push(this.diffNote(n.id))
     if (n.meta['category-group']) {
       // A category group has no connections of its own: list its services, each with who calls it.
       parts.push(`<h4>Services</h4><ul>`)
@@ -3944,11 +4177,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     })
     const link = (e, id) => {
       const proto = protocolLabel([e])
-      const st = this.diff && this.diff.rels.get(e.relId)
-      return `<li>${st && st !== 'same' ? `<span class="dchip ${st}">${st}</span>` : ''}<a href="#" data-act="select" data-id="${esc(id)}">${esc(N.get(id).name)}</a>${proto ? ` <span class="muted">${esc(proto)}</span>` : ''}${e.desc ? `<br><span class="muted">${esc(e.desc)}</span>` : ''}</li>`
+      const c = this.marked() && this.marks.edges.get(e.id)
+      return `<li>${c && c.status ? `<span class="dchip ${c.status}">${c.status}</span>` : ''}<a href="#" data-act="select" data-id="${esc(id)}">${esc(N.get(id).name)}</a>${proto ? ` <span class="muted">${esc(proto)}</span>` : ''}${e.desc ? `<br><span class="muted">${esc(e.desc)}</span>` : ''}</li>`
     }
-    const callers = edges.filter((e) => e.dst === n.id).map((e) => link(e, e.src))
-    const calls = edges.filter((e) => e.src === n.id).map((e) => link(e, e.dst))
+    const seen = (e) => !this.cmp || !this.edgeGone(e)
+    const callers = edges.filter((e) => e.dst === n.id && seen(e)).map((e) => link(e, e.src))
+    const calls = edges.filter((e) => e.src === n.id && seen(e)).map((e) => link(e, e.dst))
     const sources = this.sourceLinks(n).map((l) => `<li><a href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.text)}</a></li>`)
     parts.push(this.tabs([['Called by', callers], ['Calls', calls], ['Interfaces', ifaces], ['Source', sources]]))
     return parts.join('')
@@ -3957,7 +4191,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   sourceLinks(n) {
     const sources = Array.isArray(n.meta.sources) ? n.meta.sources : []
     const repo = String(this.m.meta.repository || '').replace(/\/$/, '')
-    const ref = this.m.meta['generated-from'] || 'HEAD'
+    // The files of a part that is gone are only there at the old commit.
+    const old = this.cmp && (this.marks.nodes.get(n.id) || {}).side === 'then' && this.file.from && this.file.from.commit
+    const ref = old || this.m.meta['generated-from'] || 'HEAD'
     return sources.map((src) => {
       const clean = String(src).replace(/^\.\//, '')
       const head = clean.split(/[*?[]/)[0]
@@ -3978,9 +4214,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       parts.push(`<ul>`)
       for (const e of l.edges.slice(0, 20)) {
         const inner = e.src !== l.a || e.dst !== l.b ? `<span class="muted">${esc(N.get(e.src).name)} → ${esc(N.get(e.dst).name)}</span><br>` : ''
-        const st = this.diff && this.diff.rels.get(e.relId)
-        const chip = st && st !== 'same' ? `<span class="dchip ${st}">${st}</span>` : ''
-        const was = st === 'changed' && this.diff.before.rels.get(e.relId).description !== e.desc ? `<br><span class="was">${esc(this.diff.before.rels.get(e.relId).description)}</span>` : ''
+        const c = this.marked() && this.marks.edges.get(e.id)
+        const chip = c && c.status ? `<span class="dchip ${c.status}">${c.status}</span>` : ''
+        const was = c ? this.factRows(c.what) : ''
         parts.push(`<li>${chip}${inner}${esc(e.desc || 'No description')}${was}</li>`)
       }
       if (l.edges.length > 20) parts.push(`<li class="muted">${l.edges.length - 20} more</li>`)
@@ -4032,8 +4268,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       this.update()
       return
     }
-    if (s.node || s.edge) {
-      s.node = s.edge = null
+    if (s.node || s.edge || s.spot != null) {
+      s.node = s.edge = s.spot = null
       this.update()
     }
   }
@@ -4067,8 +4303,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     } else if (t.dataset.act === 'select') {
       const id = t.dataset.id
       this.reveal(id)
+      s.spot = null
       s.node = id
-    }
+    } else if (t.dataset.act === 'stop') this.goStop(Number(t.dataset.id))
     this.update()
   }
 
@@ -4087,8 +4324,13 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       e.preventDefault()
       s.step += e.key === 'ArrowRight' ? 1 : -1
       this.update()
+    } else if (step && this.cmp && s.diff === 'tour') {
+      e.preventDefault()
+      this.goStop((s.stop || 0) + (e.key === 'ArrowRight' ? 1 : -1))
+      this.update()
     } else if (e.key === 'Escape') {
-      if (s.node || s.edge) s.node = s.edge = null
+      if (s.spot != null) s.spot = null
+      else if (s.node || s.edge) s.node = s.edge = null
       else if (s.flow) s.flow = null
       else return
       this.update()
@@ -4248,18 +4490,28 @@ function shape(n, b, container, broker) {
 }
 
 const DIFF_WORDS = { added: 'added', changed: 'changed', removed: 'removed', inside: 'changes inside' }
+// The mark on a changed box's corner. Drawn, not typed, so it sits at the disc's exact centre in any font.
 function badge(st, b) {
-  // Glyphs drawn as geometry, not text, so they sit at the circle's exact centre whatever the font.
-  const cx = r1(b.x + b.w - 2)
-  const cy = r1(b.y + 2)
+  const cx = r1(b.x + b.w - 3)
+  const cy = r1(b.y + 3)
   const a = 3.5
   const glyph = {
-    added: `<path class="glyph" d="M${cx - a} ${cy}H${cx + a}M${cx} ${cy - a}V${cy + a}"/>`,
-    removed: `<path class="glyph" d="M${cx - a} ${cy}H${cx + a}"/>`,
-    changed: `<circle class="pip" cx="${cx}" cy="${cy}" r="2.5"/>`,
-    inside: `<circle class="pip" cx="${cx}" cy="${cy}" r="2.5"/>`,
+    added: `M${cx - a} ${cy}H${cx + a}M${cx} ${cy - a}V${cy + a}`,
+    removed: `M${cx - a} ${cy}H${cx + a}`,
+    changed: `M${cx - 3} ${cy - 1.75}H${cx + 3}M${cx - 3} ${cy + 1.75}H${cx + 3}`,
   }[st]
-  return `<g class="dbadge ${st}" aria-hidden="true"><circle class="ring" cx="${cx}" cy="${cy}" r="8"/>${glyph}</g>`
+  return `<g class="dbadge ${st}" aria-hidden="true"><circle class="disc" cx="${cx}" cy="${cy}" r="${glyph ? 8 : 5}"/>${glyph ? `<path class="glyph" d="${glyph}"/>` : ''}</g>`
+}
+
+// A change's text with its first sentence as the lead, and the rest under it.
+function leadOf(text) {
+  const m = /^(.+?[.!?])\s+(?=[^\s\p{Ll}])([\s\S]+)$/u.exec(text)
+  return m ? `<b>${esc(m[1])}</b><span>${esc(m[2])}</span>` : `<b>${esc(text)}</b>`
+}
+
+const dayOf = (d) => {
+  const t = new Date(`${String(d).slice(0, 10)}T00:00:00Z`)
+  return isNaN(t) ? String(d) : t.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 }
 
 function text(n, b, lines) {
@@ -4272,4 +4524,4 @@ function text(n, b, lines) {
 }
 
 if (globalThis.customElements && !customElements.get('calmview-map')) customElements.define('calmview-map', CalmviewMap)
-export { CalmviewMap, parseModel, layered, viewsOf, applyView, exportView, diffModels, withRemoved, applyPatch, isPatch }
+export { CalmviewMap, parseModel, layered, viewsOf, applyView, exportView, compareModels, readChanges, mergeModels, isChanges }

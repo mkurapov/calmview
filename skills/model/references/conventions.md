@@ -102,4 +102,21 @@ Given changed paths (from `git diff --name-only <base>`), update only:
 2. New deployable units found under changed paths.
 3. Nodes whose every source path no longer exists: remove them, their relationships, and any flow step that used those relationships (note removed flow steps in `open-questions`).
 
-Everything else stays byte-identical. Check with `check-calm.mjs --base <old file> --changed <paths file>`, which fails when an untouched node changes id or disappears.
+Everything else stays byte-identical. Check with `check-calm.mjs --base <old file> --changed <paths file>`, which fails when a node or connection the changed paths don't touch was edited, renamed or dropped. Something with no `sources` of its own, such as an external, counts as touched when a part connected to it is.
+
+## Walking back
+
+`/calmview:since` sometimes needs the model of an older commit that never had one. Work it out from the current model, in reverse, so that everything untouched is identical and only real changes show up as differences:
+
+1. Check the old commit out in a temporary worktree: `git worktree add --detach <tmp> <commit>`. Remove it when done.
+2. Copy the current model. For each changed path, compare the two versions of the code and edit only what was different then:
+   - a part whose files didn't exist yet: remove it, its connections and the flow steps that used them;
+   - a part whose files are gone now: add it back with the usual id patterns and its old `sources`;
+   - an interface, protocol, call or container that differed: put the old value back;
+   - a flow that ran differently: put the old steps back.
+3. Keep every id, name and description that doesn't have to change. Don't improve wording, regroup parts or fix old mistakes: each would show up as a change that never happened. A mistake that is in both versions stays in both.
+4. For each edit, record the changed file that shows it, as `{ "<element id>": ["<path>"] }`, in an evidence file beside the model. No file, no edit.
+5. Set `metadata.generated-from` to the old commit.
+6. Validate against the old worktree, with the current model as the base: `check-calm.mjs <old model> --root <worktree> --base <current model> --changed <paths file>`.
+
+The result is a working file. Never commit it.

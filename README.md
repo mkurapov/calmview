@@ -41,13 +41,24 @@ node scripts/render.mjs system.architecture.json -o system.html
 | `--title <text>` | Page title |
 | `--step-width <px>` | How wide a flow step's text may run before it wraps (default 480; the bare component uses 270) |
 
-Share a feature's proposal options as one page: the current system and each option as tabs, every option drawn as a diff against the base. Pass the option files or their folder; the base comes from each option's `metadata.proposal.base.path`, or from `--base <model>`.
+## See what changed
 
-```bash
-node scripts/render.mjs architecture/proposals/<feature> -o <feature>.html
+Coming back to a repo after a while? In Claude Code, run:
+
+```
+/calmview:since "3 months ago"
 ```
 
-The URL hash keeps the open option (`calmview-option=<id>`) along with the level and flow step, so a review comment can link to one option's flow step.
+It renders the current map with what was added, changed and removed since then, and a short list of the changes that matter, each linked to its commits. It takes a date, tag or commit, and starts from your last commit when you give none.
+
+With two models you already have, no Claude needed:
+
+```bash
+node scripts/changes.mjs --from v1.4.0 --to main --then old.json --now new.json -o system.changes.json
+node scripts/render.mjs system.changes.json -o changes.html
+```
+
+The page shows the changes two ways: a walkthrough of one change at a time, or all changes marked on one map. `--diff <tour|all>` pins one. To try them on a made-up shop, run `node dev/fixtures/shop.mjs`, then `node dev/serve.mjs` and pick `shop.changes`.
 
 Embed in any docs site (Docusaurus, MkDocs, Starlight, VitePress, plain HTML):
 
@@ -63,10 +74,13 @@ Add `pin-steps` to keep the toolbar, lifeline heads and current phase pinned whi
 | Path | What |
 | --- | --- |
 | `commands/map.md` | The `/calmview:map` command: model, validate, render |
+| `commands/since.md` | The `/calmview:since` command: what changed between two points in time |
 | `skills/model/` | Extraction skill, CALM reference notes and the validator (`scripts/check-calm.mjs`) |
 | `skills/render/` | Render skill |
 | `scripts/render.mjs` | Renders a model to a page or a component |
+| `scripts/changes.mjs` | Compares two models and the commits between them |
 | `viewer/calmview.js` | The `<calmview-map>` web component, no dependencies |
 | `dev/serve.mjs` | Live preview of any models (`node dev/serve.mjs [file or dir ...] [--theme t.json]`), reloading on viewer, model or theme changes |
+| `dev/*.test.mjs` | Tests: `node --test dev/*.test.mjs` |
 
 The design is in [SPEC.md](SPEC.md), and the reasoning behind it in [docs/decisions](docs/decisions/README.md).
