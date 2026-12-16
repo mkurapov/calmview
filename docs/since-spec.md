@@ -42,7 +42,7 @@ One standalone HTML page, opening on the Walkthrough. This is its second tab, Al
  Shop: changes since 3 Nov 2026                          111 commits, 314 files
  Walkthrough   All changes
  ─────────────────────────────────────────────────────────────────────────────
- Then: 3 Nov 2026   Now: 4 Dec 2026
+ Then | Now
 
   map, with marks                              │ All changes
                                                │  1. Refunds got their own…        #512
@@ -72,7 +72,7 @@ The walkthrough keeps one layout: it opens every container that any headline nee
 The page opens on the Walkthrough, or on All changes when nothing changed. The rest of this section describes it.
 
 - **Then / Now in a flow.** A flow that changed has its own switch, beside its toggles. It starts on the side the map shows, and using it leaves the map's alone. Other flows have none: an added or removed flow exists on one side only, and an unchanged one is the same on both.
-- **Then / Now buttons,** each with its date. Both use one shared layout, so a node stays in the same place when you switch. The Changes toggle hides the marks, and what a part's or connection's panel says about its changes. The map and the flow view each have their own, so hiding them in one leaves the other as it was.
+- **A Then / Now switch,** one control with two halves. Both use one shared layout, so a node stays in the same place when you switch. The Changes toggle hides the marks, and what a part's or connection's panel says about its changes. The map and the flow view each have their own, so hiding them in one leaves the other as it was.
 - **All changes,** the side panel. It is as tall as the window has room for, and its list scrolls under a fixed heading, so the map stays in view. It slides in over the map's right side, as step details do in a flow, so opening or closing it never moves or resizes the map; what it covers scrolls into view. Three to seven headlines, most important first. Clicking one fades everything else and opens the containers around what it is about.
 - **Flows.** Every added, changed or removed flow. Opening one marks its added and changed steps, and shows removed steps struck through where they used to be.
 - **Not on the map.** A count of changed files that no part owns, grouped by folder, so the page doesn't imply it covers everything.

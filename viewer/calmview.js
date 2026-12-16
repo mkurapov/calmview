@@ -1498,7 +1498,7 @@ a { color: var(--_accent); }
 :host(.compact) .flow { min-width: 0; }
 :host(.compact) .pick { width: 100%; }
 :host(.compact) .show { margin-left: 0; }
-:host(.compact) :is(.toggles, [data-t='protocols']) { order: -1; } /* this row starts at the left, so the toggle both views share goes first */
+:host(.compact) :is(.toggles, .sides, [data-t='protocols']) { order: -1; } /* this row starts at the left, so the toggle both views share goes first */
 :host(.compact) .seqnav:not([hidden]) { justify-content: space-between; padding: 8px 0; background: var(--_pin-bg); }
 .body { display: flex; gap: 16px; align-items: flex-start; }
 .col { flex: 1 1 auto; min-width: 0; align-self: stretch; }
@@ -1771,8 +1771,8 @@ button:disabled { opacity: .4; cursor: default; }
 .facts dt { color: var(--_muted); } .facts dd { margin: 0; overflow-wrap: anywhere; }
 .facts del { color: var(--_del); } .facts ins { color: var(--_add); text-decoration: none; }
 /* How changes show, at the bottom of the toolbar's card and on the map only: tabs, and a row under them that belongs to the open tab (the two sides, or the walkthrough's
-   steps and text), so what a control is for shows from where it is. The row's buttons are the toolbar's own: the
-   same toggles, and the same step buttons as in a flow. */
+   steps and text), so what a control is for shows from where it is. The row's step buttons are the
+   same as in a flow. */
 .diffbar { margin-top: 10px; }
 .difftabs { display: flex; gap: 24px; border-bottom: 1px solid var(--_border); }
 .difftabs button { min-height: 0; margin-bottom: -1px; padding: 6px 0 8px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--_muted); font-size: 14px; }
@@ -1781,6 +1781,13 @@ button:disabled { opacity: .4; cursor: default; }
 /* Bold is wider: each tab keeps room for it, so picking one doesn't shift the other. */
 .difftabs button::after { content: attr(data-text); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .diffrow { padding-top: 12px; }
+/* Then and Now are one control with two halves, since one of them is always on; the half that is on is filled
+   like a toggle that is on. Each half's border lies on the outline of the whole. */
+.sides { display: flex; width: fit-content; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--_border); }
+.sides[hidden] { display: none; }
+.sides button { min-height: 28px; padding: 2px 12px; border-color: transparent; color: var(--_muted); }
+.sides button:hover:not(:disabled) { border-color: transparent; background: none; color: var(--_fg); }
+.sides button[aria-pressed='true'], .sides button[aria-pressed='true']:hover:not(:disabled) { background-color: var(--_tint); border-color: var(--_hover); color: var(--_muted); }
 .tour { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .tour .seqnav, :host(.compact) .tour .seqnav:not([hidden]) { flex: none; background: none; }
 /* Every stop's text lies in the same cell, so the step buttons and the map below stay where they are from one to the next. */
@@ -1847,7 +1854,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
           <p class="context" part="context"></p>
           <div class="show">
             <select class="aud" part="audience-select" aria-label="Audience" title="Who this view is for" hidden></select>
-            <div class="toggles flowsides" role="group" aria-label="Point in time" hidden></div>
+            <div class="sides flowsides" role="group" aria-label="Point in time" hidden></div>
             <div class="toggles" part="toggles" role="group" aria-label="Show on the diagram">
               <button type="button" class="collapse" title="Squash every band into one lifeline and fold every step" hidden>Collapse all</button>
               <button type="button" data-t="changes" aria-pressed="true" title="Mark what was added, changed and removed" hidden>Changes</button>
@@ -2311,16 +2318,13 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     diffbar.hidden = !this.cmp || !!s.flow
     flowsides.hidden = !twoSided
     if (!this.cmp) return
-    const { from, to } = this.file
     const btn = (act, id, text, on, title) => `<button type="button" data-act="${act}" data-id="${id}" aria-pressed="${on}"${title ? ` title="${esc(title)}"` : ''} data-text="${esc(text)}">${esc(text)}</button>`
-    // Each side names its day, where the file knows it (two models with no repository have none).
-    const day = (name, p) => (p && p.date ? `${name}: ${dayOf(p.day || p.date)}` : name)
-    const sides = (at) => btn('at', 'then', day('Then', from), at === 'then') + btn('at', 'now', day('Now', to), at !== 'then')
+    const sides = (at) => btn('at', 'then', 'Then', at === 'then') + btn('at', 'now', 'Now', at !== 'then')
     if (twoSided) this.redraw(flowsides, sides(s.flowAt))
     if (s.flow) return
     // A tab per way of showing changes, and under them the controls of the one that is open.
     const tabs = this.hasAttribute('diff') ? '' : `<div class="difftabs" role="group" aria-label="How to show the changes">${DIFFS.map(([id, text, title]) => btn('diff', id, text, s.diff === id, title)).join('')}</div>`
-    const point = s.diff === 'all' ? `<div class="toggles" role="group" aria-label="Point in time">${sides(s.at)}</div>` : ''
+    const point = s.diff === 'all' ? `<div class="sides" role="group" aria-label="Point in time">${sides(s.at)}</div>` : ''
     let tour = ''
     if (s.diff === 'tour') {
       const st = this.stops[s.stop || 0]
@@ -4507,11 +4511,6 @@ function badge(st, b) {
 function leadOf(text) {
   const m = /^(.+?[.!?])\s+(?=[^\s\p{Ll}])([\s\S]+)$/u.exec(text)
   return m ? `<b>${esc(m[1])}</b><span>${esc(m[2])}</span>` : `<b>${esc(text)}</b>`
-}
-
-const dayOf = (d) => {
-  const t = new Date(`${String(d).slice(0, 10)}T00:00:00Z`)
-  return isNaN(t) ? String(d) : t.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 }
 
 function text(n, b, lines) {
