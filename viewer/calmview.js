@@ -4360,12 +4360,14 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         // A container at this level: open it where it stands.
         return this.toggleOpen(id)
       } else s.node = s.node === id ? null : id
+      this.hideTip()
       this.update()
       return
     }
     if (edgeEl) {
       s.node = null
       s.edge = s.edge === edgeEl.dataset.edge ? null : edgeEl.dataset.edge
+      this.hideTip()
       this.update()
       return
     }
@@ -4442,6 +4444,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   showTip(e) {
     const el = e.target.closest('[data-id],[data-edge]')
     if (!el || !this.m) return
+    // A box or arrow whose card is open has nothing to add: the card says it all.
+    if (!this.s.flow && (el.dataset.id ? el.dataset.id === this.s.node : el.dataset.edge === this.s.edge)) return this.hideTip()
     let text = ''
     if (el.dataset.id) text = firstSentence(this.m.N.get(el.dataset.id).desc)
     else {
@@ -4504,15 +4508,16 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     tip.style.top = `${Math.round(y)}px`
   }
 
-  // Puts the tip beside its box, or above or below the frame, wherever it covers the least of what it
-  // explains: first the arrows it lights, then the boxes they join, then any other box.
+  // Puts the tip beside its box, or by the point where a frame's arrow crosses the frame, or above or
+  // below the frame, wherever it covers the least of what it explains: first the arrows it lights, then
+  // the boxes they join, then any other box.
   dockTip(el, t) {
     const { svg, tip } = this.$
     const id = el.dataset.id
     const links = t ? t.links : this.view.strands.flatMap((x) => x.links).filter((l) => l.a === id || l.b === id)
     const keys = new Set(links.map((l) => l.key))
     const joined = new Set(links.flatMap((l) => [l.a, l.b]))
-    const pts = [...svg.querySelectorAll('.wire')].filter((w) => keys.has(w.dataset.link)).flatMap((w) => {
+    const lines = [...svg.querySelectorAll('.wire')].filter((w) => keys.has(w.dataset.link)).map((w) => {
       const m = w.getScreenCTM()
       const len = w.getTotalLength()
       const n = Math.max(1, Math.ceil(len / 8))
@@ -4521,6 +4526,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         return [q.x * m.a + m.e, q.y * m.d + m.f]
       })
     })
+    const pts = lines.flat()
     const boxes = [...svg.querySelectorAll('.node')].map((n) => ({ r: n.getBoundingClientRect(), k: n === el ? 8 : joined.has(n.dataset.id) ? 3 : 1 }))
     const w = tip.offsetWidth
     const h = tip.offsetHeight
@@ -4532,18 +4538,34 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       outside(own)
       spots.push([own.left - gap - w, own.top], [own.right + gap, own.top])
     }
+    let at = null // where the arrow crosses its frame
     const around = t ? [t.frame] : this.m.path(id).slice(0, -1)
     for (const g of svg.querySelectorAll('.frame')) {
       const rect = g.querySelector('rect')
-      if (rect && around.includes(g.dataset.id)) outside(rect.getBoundingClientRect())
+      if (!rect || !around.includes(g.dataset.id)) continue
+      const r = rect.getBoundingClientRect()
+      outside(r)
+      if (!t || at) continue
+      const inside = ([x, y]) => x > r.left && x < r.right && y > r.top && y < r.bottom
+      for (const l of lines) {
+        const i = l.findIndex((q, i) => i && inside(q) !== inside(l[i - 1]))
+        if (i > 0) at = l[i]
+        if (at) break
+      }
     }
+    if (at) {
+      for (const d of [gap, gap * 3, gap * 6]) {
+        for (const x of [at[0] - w / 2, at[0] - w - d, at[0] + d]) spots.push([x, at[1] - d - h], [x, at[1] + d])
+      }
+    }
+    const [cx, cy] = at || [(own.left + own.right) / 2, (own.top + own.bottom) / 2]
     const vw = document.documentElement.clientWidth || window.innerWidth
     const vh = document.documentElement.clientHeight || window.innerHeight
     let best = null
     for (const [x0, y0] of spots) {
       const x = Math.max(gap, Math.min(x0, vw - gap - w))
       const y = Math.max(gap, Math.min(y0, vh - gap - h))
-      let cost = Math.hypot(x + w / 2 - (own.left + own.right) / 2, y + h / 2 - (own.top + own.bottom) / 2) / 100
+      let cost = Math.hypot(x + w / 2 - cx, y + h / 2 - cy) / 100
       for (const [px, py] of pts) if (px > x - 4 && px < x + w + 4 && py > y - 4 && py < y + h + 4) cost += 60
       for (const { r, k } of boxes) {
         const over = Math.max(0, Math.min(x + w, r.right) - Math.max(x, r.left)) * Math.max(0, Math.min(y + h, r.bottom) - Math.max(y, r.top))
