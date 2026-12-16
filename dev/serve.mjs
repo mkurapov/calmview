@@ -175,7 +175,7 @@ const page = async (params) => {
   /* In dark mode the whole page is the viewer's own dark background. */
   :root { --page: light-dark(#fff, #121212); --ink: light-dark(#1f2328, #ededed); }
   body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--page); color: var(--ink); }
-  main { max-width: 1240px; margin: 0 auto; padding: 0 20px 24px; }
+  main { padding: 0 20px 24px; }
   /* Dev chrome only: one quiet line for the model, pinned at the top. The
      viewer's own pinned toolbar and lifeline heads stop below it (--calmview-sticky-top). */
   .live-top { position: sticky; top: 0; z-index: 10; display: flow-root; background: var(--page); padding: 16px 0; }
@@ -200,7 +200,7 @@ const page = async (params) => {
   <span id="live-path" title="${esc(models.get(model))}">${esc(relative(cwd, models.get(model)))}</span>
 </header>
 </div>
-<calmview-map src="/__model/${encodeURIComponent(model)}?t=${t}" deep-links pin-steps></calmview-map>
+<calmview-map src="/__model/${encodeURIComponent(model)}?t=${t}" deep-links pin-steps max-scale="1.5"></calmview-map>
 </main>
 <script type="module">
 import '/viewer/calmview.js?t=${t}'

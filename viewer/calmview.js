@@ -7,6 +7,8 @@
 // Attributes: src, deep-links (sync view state to the URL hash), theme="light|dark" (force a theme),
 // audience="<view id>" (show one audience view from metadata.views and hide the picker),
 // view="<node id>" (open this container in place, and the ones around it, instead of the model's metadata.start),
+// max-scale="<number>" (how far past its natural size a diagram may grow to fill a wider viewer; default 1;
+// above 1, the toolbar's controls are a little larger in a wide viewer too),
 // step-width="<px>" (the narrowest a flow step's text wraps to in the sequence view; default 270),
 // pin-steps (in a flow, pin the toolbar, lifeline heads and the phase scrolled into at the top and scroll
 // each step up to just under them; on a phone, of the toolbar only its Back / Next row pins; meant for a page that is the map, so off by default).
@@ -1293,6 +1295,8 @@ const stepButtons = (at, first, last) =>
 const COMPACT = 720 // px: a viewer narrower than this stacks its toolbar, as on a phone
 // Below this, the tabs, the toggles and the picker of a map with changes don't fit on one row.
 const TIGHT = 920
+// From this width the toolbar's controls are drawn larger, where the diagram may be too (max-scale).
+const ROOMY = 1400
 const HEAD_GAP = 10 // room below the pinned heads, so the boxes don't sit on the strip's edge
 const FADE = 220 // ms for an arrow on the map to light up or settle back
 const SLIDE = 280 // ms for the panel to slide out, and for the diagram to glide to its new place
@@ -1453,16 +1457,22 @@ a { color: var(--_accent); }
    comes up through it to the card (--_lift), and over the diagram the pinned heads cover it. */
 .bar { position: relative; isolation: isolate; padding: 20px 18px 24px; background: linear-gradient(var(--_pin-bg), var(--_pin-bg)) no-repeat 0 0 / 100% calc(100% - 12px); }
 .bar::before { content: ''; position: absolute; z-index: -1; inset: 8px 1px 12px; border: 1px solid var(--_border); border-radius: 14px; background: var(--_card); box-shadow: var(--_raise); }
+/* The controls' sizes. In a wide viewer whose diagrams may grow (.roomy, see max-scale) they grow a little too, so
+   they don't look small beside the boxes. */
+.bar { --_ctl-fs: 13px; --_ctl-h: 30px; --_ctl-px: 10px; --_title-fs: 15px; --_about-fs: 13px; --_tab-fs: 16px; }
+:host(.roomy) .bar { --_ctl-fs: 15px; --_ctl-h: 36px; --_ctl-px: 13px; --_title-fs: 17px; --_about-fs: 14px; --_tab-fs: 18px; }
 .row { display: flex; align-items: center; gap: 8px 20px; }
 .row + .row { flex-wrap: wrap; margin-top: 6px; }
 /* Every control has a faint outline, so it reads as a button. The next thing to do has a darker
    one: picking a flow on the map (in bold, too), Next in a flow. */
-:is(.bar, .seqnav) :is(button, select) { min-height: 30px; background-color: transparent; border-color: var(--_border); border-radius: 10px; }
+:is(.bar, .seqnav) :is(button, select) { font-size: var(--_ctl-fs, 13px); min-height: var(--_ctl-h, 30px); background-color: transparent; border-color: var(--_border); border-radius: 10px; }
+:is(.bar, .seqnav) button { padding-inline: var(--_ctl-px, 10px); }
+:is(.bar, .seqnav) select { padding-left: var(--_ctl-px, 10px); }
 :is(.bar, .seqnav) :is(button, select):hover:not(:disabled) { border-color: var(--_border); background-color: var(--_grey); }
 :host(:not(.seq)) .pick :is(select, .start), :host(:not(.seq)) .pick :is(select, .start):hover:not(:disabled), .seqnav [data-go='__next'], .seqnav [data-go='__next']:hover:not(:disabled) { border-color: var(--_edge); }
 :host(:not(.seq)) .pick :is(select, .start) { font-weight: 600; }
 /* The title (Overview, or the open flow's name) takes what the controls leave and wraps its own text. */
-.title { flex: 1 1 0; min-width: 0; min-height: var(--_title-h, 0px); align-content: center; font-size: 15px; }
+.title { flex: 1 1 0; min-width: 0; min-height: var(--_title-h, 0px); align-content: center; font-size: var(--_title-fs); }
 .title .here { font-weight: 600; }
 .flow { flex: none; display: flex; align-items: center; gap: 20px; margin-left: auto; }
 /* The picker's slot is as wide as the longest flow name (--_pick-w, see sizePicker). On the map the picker
@@ -1474,8 +1484,8 @@ a { color: var(--_accent); }
 .pick .exit { display: none; }
 .exit svg, .close svg { width: 10px; height: 10px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 :host(.seq) .pick { border: 1px solid var(--_border); border-radius: 10px; overflow: hidden; }
-:host(.seq) .pick :is(select, .exit) { min-height: 28px; border: 0; border-radius: 0; }
-:host(.seq) .pick .exit { display: grid; place-items: center; width: 35px; padding: 0; border-left: 1px solid var(--_border); color: var(--_muted); } /* 34 inside the divider: an even width puts the 10px cross on whole pixels, so it stays sharp */
+:host(.seq) .pick :is(select, .exit) { min-height: calc(var(--_ctl-h) - 2px); border: 0; border-radius: 0; }
+:host(.seq) .pick .exit { display: grid; place-items: center; width: calc(var(--_ctl-h) + 5px); padding: 0; border-left: 1px solid var(--_border); color: var(--_muted); } /* 34 or 40 inside the divider: an even width puts the 10px cross on whole pixels, so it stays sharp */
 :host(.seq) .pick .exit:hover { color: var(--_fg); border-color: var(--_border); }
 /* The slot clips its corners, so a focus ring is drawn inside it. */
 :host(.seq) .pick :focus-visible { outline-offset: -2px; }
@@ -1483,16 +1493,16 @@ a { color: var(--_accent); }
 :host(.seq) .pick .exit:focus-visible { border-radius: 0 9px 9px 0; }
 /* The row keeps the room its picker and toggles need at its right end, along the toolbar's bottom. */
 .show { flex: 0 1 auto; align-self: flex-end; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-left: auto; }
-.show select { min-height: 28px; max-width: 230px; }
+.show select { min-height: calc(var(--_ctl-h) - 2px); max-width: 230px; }
 /* View toggles: each its own button, apart from the others, so they read as independent on/off
    switches (not tabs of one choice). A pressed one keeps its grey text and gets an accent tint and outline. */
 .toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .toggles[hidden] { display: none; }
-.toggles button { min-height: 28px; color: var(--_muted); padding: 2px 10px; }
+.toggles button { min-height: calc(var(--_ctl-h) - 2px); color: var(--_muted); padding: 2px var(--_ctl-px); }
 .toggles button:hover:not(:disabled) { color: var(--_fg); }
 .toggles button[aria-pressed='true'], .toggles button[aria-pressed='true']:hover:not(:disabled) { color: var(--_muted); background-color: var(--_tint); border-color: var(--_hover); }
 .toggles button[aria-pressed='true']:hover:not(:disabled) { background-color: var(--_tint-under); }
-.context { flex: 1 1 20rem; min-width: 0; min-height: var(--_about-h, 0px); max-width: 72ch; margin: 0; color: var(--_muted); font-size: 13px; }
+.context { flex: 1 1 20rem; min-width: 0; min-height: var(--_about-h, 0px); max-width: 72ch; margin: 0; color: var(--_muted); font-size: var(--_about-fs); }
 /* On a phone the toolbar stacks and the step buttons move out of it, to a row of their own right above the
    diagram (see placeSteps): the one part of the toolbar that pins there. */
 :host(.compact) .row { flex-wrap: wrap; }
@@ -1795,7 +1805,7 @@ button:disabled { opacity: .4; cursor: default; }
 :host(.changes.compact) .difftabs:not([hidden]) { order: 2; margin-top: 12px; }
 :host(.changes.compact) .diffbar { flex: 1 0 100%; }
 /* As large as a title, level with the controls beside them, and as far from the line as from the card's edge. */
-.difftabs button { min-height: 0; margin-bottom: -1px; padding: 0 0 11px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--_muted); font-size: 16px; line-height: 30px; }
+.difftabs button { min-height: 0; margin-bottom: -1px; padding: 0 0 11px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--_muted); font-size: var(--_tab-fs); line-height: var(--_ctl-h); }
 .bar .difftabs button:hover:not(:disabled) { border-color: transparent; background: none; color: var(--_fg); }
 .difftabs button[aria-pressed='true'], .bar .difftabs button[aria-pressed='true']:hover:not(:disabled) { border-bottom-color: var(--_fg); color: var(--_fg); font-weight: 600; }
 /* Bold is wider: each tab keeps room for it, so picking one doesn't shift the other. */
@@ -1805,7 +1815,7 @@ button:disabled { opacity: .4; cursor: default; }
    like a toggle that is on. Each half's border lies on the outline of the whole. */
 .sides { display: flex; width: fit-content; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--_border); }
 .sides[hidden] { display: none; }
-.sides button { min-height: 28px; padding: 2px 12px; border-color: transparent; color: var(--_muted); }
+.sides button { min-height: calc(var(--_ctl-h) - 2px); padding: 2px calc(var(--_ctl-px) + 2px); border-color: transparent; color: var(--_muted); }
 .sides button:hover:not(:disabled) { border-color: transparent; background: none; color: var(--_fg); }
 .sides button[aria-pressed='true'], .sides button[aria-pressed='true']:hover:not(:disabled) { background-color: var(--_tint); border-color: var(--_hover); color: var(--_muted); }
 .tour { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
@@ -2106,10 +2116,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   sizePicker() {
     if (!this.m.flows.length) return
     const c = (this._measure ||= document.createElement('canvas').getContext('2d'))
-    c.font = `600 13px ${getComputedStyle(this).fontFamily}`
+    const bar = getComputedStyle(this.$.bar)
+    const [fs, h, px] = ['--_ctl-fs', '--_ctl-h', '--_ctl-px'].map((p) => parseFloat(bar.getPropertyValue(p)))
+    c.font = `600 ${fs}px ${getComputedStyle(this).fontFamily}`
     const text = Math.max(...[PICK_FLOW, ...this.m.flows.map((f) => f.name)].map((t) => c.measureText(t).width))
     // Its padding and arrow, then the exit button.
-    this.style.setProperty('--_pick-w', `${Math.floor(Math.min(340, text + 46 + 35, this.clientWidth * 0.34))}px`)
+    this.style.setProperty('--_pick-w', `${Math.floor(Math.min((340 * fs) / 13, text + 36 + px + h + 5, this.clientWidth * 0.34))}px`)
   }
 
   // Room for the longest title and description of the map and every flow, as they wrap at this width, so
@@ -2147,6 +2159,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const compact = this.clientWidth < COMPACT
     this.classList.toggle('compact', compact)
     this.classList.toggle('tight', this.clientWidth < TIGHT)
+    this.classList.toggle('roomy', this.clientWidth >= ROOMY && this.maxScale() > 1)
     const nav = this.$.seqnav
     if (compact === (nav.parentNode !== this.$.flowctl)) return
     if (compact) this.$.body.before(nav)
@@ -3700,6 +3713,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return out
   }
 
+  // A diagram is drawn no larger than its natural size, unless max-scale lets it grow into a wider viewer.
+  maxScale() {
+    return Math.max(1, Number(this.getAttribute('max-scale')) || 1)
+  }
+
   fit() {
     if (!this._dims) return
     this.placeSteps()
@@ -3725,7 +3743,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const beside = this.$.body.clientWidth - this.$.panel.offsetWidth - 16
     const full = docked ? this.$.body.clientWidth : stage.clientWidth
     const avail = Math.max(200, full - 2)
-    const scale = Math.max(floor, Math.min(1, avail / this._dims.w))
+    const scale = Math.max(floor, Math.min(this.maxScale(), avail / this._dims.w))
     const w = String(Math.round(this._dims.w * scale))
     this.$.svg.setAttribute('width', w)
     this.$.svg.setAttribute('height', String(Math.round(this._dims.h * scale)))
