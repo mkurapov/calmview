@@ -40,7 +40,7 @@ One standalone HTML page, opening on the Walkthrough. This is its second tab, Al
 
 ```
  Shop: changes since 3 Nov 2026                          111 commits, 314 files
- Walkthrough   All changes
+ Walkthrough   All changes        [Changes] [Details] … [Step through a flow ▾]
  ─────────────────────────────────────────────────────────────────────────────
  Then | Now
 
@@ -58,7 +58,7 @@ The names and numbers in this sketch are illustrative.
 
 ### Two ways to show the changes
 
-Both use the same data, as two tabs at the bottom of the map's toolbar. The row under the tabs belongs to the open one: Then and Now for All changes, the steps and text for the Walkthrough. The tabs are about the map, so they go while a flow is open, and closing the flow comes back to the same tab and step. `diff="…"` on the element, or `render.mjs --diff`, pins one and drops the picker.
+Both use the same data, as two tabs at the start of the map's toolbar, in place of the title and description, which say nothing about the changes. What is under the tabs belongs to the open one: Then and Now for All changes, the steps and text for the Walkthrough. The tabs are about the map, so they go while a flow is open, and closing the flow comes back to the same tab and step. `diff="…"` on the element, or `render.mjs --diff`, pins one and drops the picker.
 
 | Style | Shows | Best for | Weak at |
 | --- | --- | --- | --- |

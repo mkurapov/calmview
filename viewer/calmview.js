@@ -1291,6 +1291,8 @@ const PICK_FLOW = 'Step through a flow'
 const stepButtons = (at, first, last) =>
   `<button type="button" data-go="__prev" ${first ? 'disabled' : ''} aria-label="Back one step" title="Previous step (←)">← Back</button><span aria-live="polite">${at}</span><button type="button" data-go="__next" ${last ? 'disabled' : ''} aria-label="Next step" title="Next step (→)">Next →</button>`
 const COMPACT = 720 // px: a viewer narrower than this stacks its toolbar, as on a phone
+// Below this, the tabs, the toggles and the picker of a map with changes don't fit on one row.
+const TIGHT = 920
 const HEAD_GAP = 10 // room below the pinned heads, so the boxes don't sit on the strip's edge
 const FADE = 220 // ms for an arrow on the map to light up or settle back
 const SLIDE = 280 // ms for the panel to slide out, and for the diagram to glide to its new place
@@ -1444,7 +1446,7 @@ button:hover, select:hover { border-color: var(--_edge); }
 button:focus-visible, select:focus-visible, a:focus-visible, .node:focus-visible { outline: 2px solid var(--_accent); outline-offset: 2px; }
 a { color: var(--_accent); }
 /* The toolbar is one raised card over two rows: the title and the flow controls, then the description
-   and what the diagram shows; on a map with changes, a third part picks how they show (see .diffbar). What the map and a flow share sits in the same place in both: the picker
+   and what the diagram shows; a map with changes has its own arrangement (see .difftabs). What the map and a flow share sits in the same place in both: the picker
    and Protocols hold the right edge, the step buttons open to the picker's left, and the title and
    description keep room for the longest ones (see reserveText), so the diagram starts level. The card is drawn behind the bar, inset from its
    edges, so the bar itself stays opaque when it pins. Only the space under the card is clear: the side panel
@@ -1770,12 +1772,30 @@ button:disabled { opacity: .4; cursor: default; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0 0 8px; }
 .facts dt { color: var(--_muted); } .facts dd { margin: 0; overflow-wrap: anywhere; }
 .facts del { color: var(--_del); } .facts ins { color: var(--_add); text-decoration: none; }
-/* How changes show, at the bottom of the toolbar's card and on the map only: tabs, and a row under them that belongs to the open tab (the two sides, or the walkthrough's
-   steps and text), so what a control is for shows from where it is. The row's step buttons are the
-   same as in a flow. */
-.diffbar { margin-top: 10px; }
-.difftabs { display: flex; gap: 24px; border-bottom: 1px solid var(--_border); }
-.difftabs button { min-height: 0; margin-bottom: -1px; padding: 6px 0 8px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--_muted); font-size: 14px; }
+/* A map with changes (.changes) is about the changes, so the toolbar leaves out its fixed title and description: a
+   tab per way of showing changes takes their place, beside the toggles and the picker. Under the line (.bar::after)
+   is what belongs to the open tab: the two sides, or the walkthrough's text and steps, which are the same as in a
+   flow. With less room (.tight) the toggles go under the line, at its right; on a phone everything stacks, with
+   the tabs right above what they open. */
+.difftabs { display: none; gap: 24px; }
+:host(.changes) .bar { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+:host(.changes) .bar::after { content: ''; order: 3; flex: 0 0 100%; height: 1px; background: var(--_border); }
+:host(.changes) .row { display: contents; }
+:host(.changes) .difftabs:not([hidden]) { display: flex; align-self: flex-end; }
+:host(.changes) :is(.context, .difftabs:not([hidden]) ~ .title) { display: none; }
+:host(.changes) .show { order: 1; align-self: center; margin-bottom: 12px; }
+:host(.changes) .flow { order: 2; margin: 0 0 12px; }
+:host(.changes) .diffbar { order: 4; flex: 1 0 100%; min-width: 0; }
+:host(.changes.tight) .flow { margin-left: auto; }
+:host(.changes.tight) .diffbar { flex: 1 1 0; }
+:host(.changes.tight) .show { order: 5; flex: none; align-self: flex-start; margin: 12px 0 0; }
+:host(.changes.compact) .flow { order: 0; }
+:host(.changes.compact) .show { order: 1; margin: 0; flex: 1 0 100%; }
+:host(.changes.compact) .flow { margin-bottom: 8px; }
+:host(.changes.compact) .difftabs:not([hidden]) { order: 2; margin-top: 12px; }
+:host(.changes.compact) .diffbar { flex: 1 0 100%; }
+/* As large as a title, level with the controls beside them, and as far from the line as from the card's edge. */
+.difftabs button { min-height: 0; margin-bottom: -1px; padding: 0 0 11px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--_muted); font-size: 16px; line-height: 30px; }
 .bar .difftabs button:hover:not(:disabled) { border-color: transparent; background: none; color: var(--_fg); }
 .difftabs button[aria-pressed='true'], .bar .difftabs button[aria-pressed='true']:hover:not(:disabled) { border-bottom-color: var(--_fg); color: var(--_fg); font-weight: 600; }
 /* Bold is wider: each tab keeps room for it, so picking one doesn't shift the other. */
@@ -1844,6 +1864,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.shadowRoot.innerHTML = `<style>${CSS}</style>
       <div class="bar" part="toolbar">
         <div class="row">
+          <div class="difftabs" part="difftabs" role="group" aria-label="How to show the changes" hidden></div>
           <div class="title" part="title breadcrumbs"></div>
           <div class="flow">
             <div class="seqnav" part="step-nav" role="group" aria-label="Steps" hidden></div>
@@ -1879,7 +1900,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       </div>
       <div class="tail" aria-hidden="true"></div>`
     const $ = (q) => this.shadowRoot.querySelector(q)
-    this.$ = { diffbar: $('.diffbar'), flowsides: $('.flowsides'), bar: $('.bar'), title: $('.title'), seqnav: $('.seqnav'), pick: $('.pick'), start: $('.start'), flows: $('.flows'), flowctl: $('.flow'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), card: $('.card'), tail: $('.tail'), resize: $('.resize'), tip: $('.tip'), toggles: $('.toggles[part]'), collapse: $('.collapse'), body: $('.body') }
+    this.$ = { difftabs: $('.difftabs'), diffbar: $('.diffbar'), flowsides: $('.flowsides'), bar: $('.bar'), title: $('.title'), seqnav: $('.seqnav'), pick: $('.pick'), start: $('.start'), flows: $('.flows'), flowctl: $('.flow'), aud: $('.aud'), ctx: $('.context'), heads: $('.heads'), hsvg: $('.heads svg'), pphase: $('.pphase'), stage: $('.stage'), svg: $('.stage svg'), panel: $('.panel'), card: $('.card'), tail: $('.tail'), resize: $('.resize'), tip: $('.tip'), toggles: $('.toggles[part]'), collapse: $('.collapse'), body: $('.body') }
 
     // Each on its own, since on a phone the step buttons sit outside the toolbar.
     for (const el of [this.$.seqnav, this.$.pick]) el.addEventListener('click', (e) => this.onGo(e))
@@ -1950,7 +1971,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.$.svg.addEventListener('pointermove', (e) => this.moveTip(e))
     this.$.svg.addEventListener('pointerout', () => this.hideTip())
     this.$.panel.addEventListener('click', (e) => this.onPanelClick(e))
-    for (const el of [this.$.diffbar, this.$.flowsides]) el.addEventListener('click', (e) => this.onDiffbar(e))
+    for (const el of [this.$.difftabs, this.$.diffbar, this.$.flowsides]) el.addEventListener('click', (e) => this.onDiffbar(e))
     this.$.card.addEventListener('click', (e) => this.onCardClick(e))
     this.initResize()
     this.addEventListener('keydown', (e) => this.onKey(e))
@@ -2099,7 +2120,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this._reserved = { m: this.m, key }
     for (const p of ['--_title-h', '--_about-h']) this.style.removeProperty(p)
     if (compact || !this.m.flows.length) return
-    const was = { title: title.innerHTML, ctx: ctx.textContent, nav: seqnav.hidden }
+    const was = { title: title.innerHTML, ctx: ctx.textContent, nav: seqnav.hidden, changes: this.classList.contains('changes') }
+    this.classList.remove('changes') // which hides both, and they are measured for the flows
     const tallest = (el, texts) => Math.max(...texts.map((t) => ((el.textContent = t), el.getBoundingClientRect().height)))
     const about = tallest(ctx, [this.m.desc, ...this.m.flows.map((f) => f.desc)].map((d) => firstSentence(d, 220)))
     // A flow's title has the step buttons beside it.
@@ -2112,6 +2134,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     title.innerHTML = was.title
     ctx.textContent = was.ctx
     seqnav.hidden = was.nav
+    this.classList.toggle('changes', was.changes)
     this.style.setProperty('--_title-h', `${Math.ceil(name)}px`)
     this.style.setProperty('--_about-h', `${Math.ceil(about)}px`)
   }
@@ -2121,6 +2144,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   placeSteps() {
     const compact = this.clientWidth < COMPACT
     this.classList.toggle('compact', compact)
+    this.classList.toggle('tight', this.clientWidth < TIGHT)
     const nav = this.$.seqnav
     if (compact === (nav.parentNode !== this.$.flowctl)) return
     if (compact) this.$.body.before(nav)
@@ -2311,11 +2335,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
   // The toolbar's last part, on the map: how to show the changes, which side, and in the walkthrough the stop.
   renderDiffbar() {
-    const { diffbar, flowsides } = this.$
+    const { difftabs, diffbar, flowsides } = this.$
     const s = this.s
     // The tabs are about the map, so a flow has none. One that changed keeps the switch between its two sides.
     const twoSided = !!this.cmp && !!s.flow && (this.cmp.flows.get(s.flow) || {}).status === 'changed'
     diffbar.hidden = !this.cmp || !!s.flow
+    this.classList.toggle('changes', !diffbar.hidden)
     flowsides.hidden = !twoSided
     if (!this.cmp) return
     const btn = (act, id, text, on, title) => `<button type="button" data-act="${act}" data-id="${id}" aria-pressed="${on}"${title ? ` title="${esc(title)}"` : ''} data-text="${esc(text)}">${esc(text)}</button>`
@@ -2323,7 +2348,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (twoSided) this.redraw(flowsides, sides(s.flowAt))
     if (s.flow) return
     // A tab per way of showing changes, and under them the controls of the one that is open.
-    const tabs = this.hasAttribute('diff') ? '' : `<div class="difftabs" role="group" aria-label="How to show the changes">${DIFFS.map(([id, text, title]) => btn('diff', id, text, s.diff === id, title)).join('')}</div>`
+    difftabs.hidden = this.hasAttribute('diff')
+    this.redraw(difftabs, DIFFS.map(([id, text, title]) => btn('diff', id, text, s.diff === id, title)).join(''))
     const point = s.diff === 'all' ? `<div class="sides" role="group" aria-label="Point in time">${sides(s.at)}</div>` : ''
     let tour = ''
     if (s.diff === 'tour') {
@@ -2333,7 +2359,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         ? `<div class="tour"><div class="tour-text" aria-live="polite">${this.stops.map((x, k) => `<div${k === i ? ' class="on"' : ''}><p>${leadOf(x.text)}</p>${this.stopLinks(x)}</div>`).join('')}</div><div class="seqnav" role="group" aria-label="Changes">${stepButtons(`${i + 1} / ${this.stops.length}`, i === 0, i === this.stops.length - 1)}</div></div>`
         : `<p class="muted">Nothing to walk through: the architecture is the same.</p>`
     }
-    this.redraw(diffbar, `${tabs}<div class="diffrow">${point}${tour}</div>`)
+    this.redraw(diffbar, `<div class="diffrow">${point}${tour}</div>`)
   }
   // Puts new buttons in a bar, only when they differ. If one of the old ones had the focus, its successor gets it.
   redraw(bar, html) {
