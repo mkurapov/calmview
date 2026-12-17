@@ -194,7 +194,7 @@ That gives the same page without headlines.
 - **Both sides share one layout.** The two models are merged into one before layout: what is gone goes back in its old container. A part that changed container is drawn where it is now on both sides, with the old container named in its panel: this is rare, and drawing it in both places took a lot of code. Each side then leaves out what it doesn't have, so nothing shifts between them.
 - **Flow steps match by who calls whom, in order,** not by number, since one new step renumbers the rest.
 - **Audience views are off** on a changes page: it always shows the full model.
-- This replaced the earlier architecture-proposals feature, which was removed.
+- Proposals are built on it: each option is a changes file from the base to the option, see [proposals-spec.md](proposals-spec.md).
 
 ## Edge cases
 

@@ -525,8 +525,9 @@ function alignSteps(ts, ns) {
 
 // Returns { nodes, edges, flows }, each a Map from id to { status, what, reworded, … } for what differs.
 // status is added, removed, changed, or reworded when only the wording did. Edges go by the parsed edge's
-// id, so an interacts relationship is compared one target at a time.
-function compareModels(then, now) {
+// id, so an interacts relationship is compared one target at a time. With `descriptions`, as for a proposal,
+// whose descriptions say what a part will do, a new description is a change rather than a rewording.
+function compareModels(then, now, { descriptions = false } = {}) {
   const A = parseModel(then, { categories: false })
   const B = parseModel(now, { categories: false })
   const diff = (before, after, facts) => {
@@ -539,6 +540,7 @@ function compareModels(then, now) {
       }
       const what = facts(a, b)
       const words = reworded(a, b)
+      if (descriptions) what.push(...words.filter((w) => w.field === 'description'))
       if (what.length || words.length) out.set(id, { status: what.length ? 'changed' : 'reworded', what, reworded: words, before: a, after: b })
     }
     for (const [id, a] of before) if (!after.has(id)) out.set(id, { status: 'removed', what: [], reworded: [], before: a })
@@ -572,7 +574,7 @@ function compareModels(then, now) {
 // the model being corrected, not from the code, so they are only counted. A file with no `evidence` at all
 // (two models and no repository) keeps everything.
 function readChanges(file) {
-  const cmp = compareModels(file.then, file.now)
+  const cmp = compareModels(file.then, file.now, { descriptions: !!file.descriptions })
   cmp.corrections = []
   if (file.evidence) {
     for (const k of ['nodes', 'edges', 'flows'])
@@ -594,7 +596,7 @@ function readChanges(file) {
 // 'now'; both when absent) and its status. `side` picks whose flows it has: 'then', 'now', or 'both' for
 // now's with the removed flows and steps put back.
 const THEN = '~then'
-function mergeModels(file, cmp, side) {
+function mergeModels(file, cmp, side, union) {
   const { A, B } = cmp
   const nodes = new Map()
   const edges = new Map()
@@ -682,7 +684,207 @@ function mergeModels(file, cmp, side) {
   }
   const meta = { ...metaOf(file.now) }
   delete meta.views
-  return { doc: { ...file.now, metadata: meta, nodes: raws, relationships: rels, flows }, nodes, edges }
+  const doc = { ...file.now, metadata: meta, nodes: raws, relationships: rels, flows }
+  if (!union) return { doc, nodes, edges }
+  const pad = padToUnion(doc, union)
+  return { doc: pad.doc, nodes, edges, others: pad.others }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Proposals: several options for one change, each a patch against the same base. A proposals file holds the
+// base and every option; each option is shown as a changes file, the base then and the option now, with
+// every option drawn on one shared layout so a part stays where it is when the reader switches options.
+//
+//   { "basis": "proposals", "base": <CALM model>, "options": [ <patch or whole model>, … ] }
+//
+// An option's metadata.proposal says what it is: { option: { id, name }, status, summary, tradeoffs, axes, … }.
+
+const isProposals = (doc) => !!doc && doc.basis === 'proposals' && !!doc.base && Array.isArray(doc.options) && doc.options.length > 0
+
+// A patch against the base, keyed by unique-id rather than by array index, so it survives reordering in the
+// base and can be reapplied after the base changes:
+//
+//   { "name": "…",                                   // optional, replaces the base's name
+//     "metadata": { "basis": "proposal", "proposal": { … }, "open-questions": [ … ] },
+//     "nodes":         { "add": [ <node> ], "change": { "<id>": <merge patch> }, "remove": [ "<id>" ] },
+//     "relationships": { … same … },
+//     "flows":         { … same … },
+//     "containers":    { "<container id>": [ "<node id to add to its composed-of>" ] } }
+//
+// A change is an RFC 7386 merge patch on that one element (null deletes a field). A removed node also leaves
+// every composed-of list. The patch's open questions are added to the base's; the rest of the base metadata
+// is kept.
+const isPatch = (doc) => !!doc && typeof doc === 'object' && ['nodes', 'relationships', 'flows'].some((k) => doc[k] && !Array.isArray(doc[k]))
+
+function mergePatch(target, patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return patch
+  const out = target && typeof target === 'object' && !Array.isArray(target) ? { ...target } : {}
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) delete out[k]
+    else out[k] = mergePatch(out[k], v)
+  }
+  return out
+}
+
+// Returns { doc, problems }: problems name ids the patch expects that the base lacks (or has already), which
+// is what a base that moved on since the option was drafted looks like.
+function applyPatch(base, patch) {
+  const problems = []
+  const section = (list = [], p = {}, what) => {
+    const ids = new Set(list.map((x) => x['unique-id']))
+    const remove = new Set(p.remove || [])
+    for (const id of remove) if (!ids.has(id)) problems.push(`${what} ${id}: to remove, but not in the base`)
+    for (const id of Object.keys(p.change || {})) if (!ids.has(id)) problems.push(`${what} ${id}: to change, but not in the base`)
+    for (const x of p.add || []) if (ids.has(x['unique-id'])) problems.push(`${what} ${x['unique-id']}: to add, but already in the base`)
+    const kept = list.filter((x) => !remove.has(x['unique-id'])).map((x) => (p.change && p.change[x['unique-id']] ? mergePatch(x, p.change[x['unique-id']]) : x))
+    return [...kept, ...(p.add || [])]
+  }
+  const nodes = section(base.nodes, patch.nodes, 'node')
+  const gone = new Set((patch.nodes && patch.nodes.remove) || [])
+  const into = patch.containers || {}
+  const placed = new Set()
+  const relationships = section(base.relationships, patch.relationships, 'relationship').map((r) => {
+    const c = (r['relationship-type'] || {})['composed-of']
+    if (!c) return r
+    const extra = into[c.container] || []
+    if (!extra.length && !(c.nodes || []).some((m) => gone.has(m))) return r
+    if (extra.length) placed.add(c.container)
+    const members = [...(c.nodes || []).filter((m) => !gone.has(m)), ...extra.filter((m) => !(c.nodes || []).includes(m))]
+    return { ...r, 'relationship-type': { 'composed-of': { ...c, nodes: members } } }
+  })
+  for (const id of Object.keys(into)) if (!placed.has(id)) problems.push(`container ${id}: no composed-of relationship in the base`)
+  const flows = section(base.flows, patch.flows, 'flow')
+  const bm = metaOf(base)
+  const pm = patch.metadata || {}
+  const metadata = { ...bm, ...pm, 'open-questions': [...(bm['open-questions'] || []), ...(pm['open-questions'] || [])] }
+  return { doc: { ...base, ...(patch.name ? { name: patch.name } : {}), metadata, nodes, relationships, flows }, problems }
+}
+
+const composedOf = (r) => (r['relationship-type'] || {})['composed-of']
+// A connection by where it goes, so the same one in two options counts once. A connection drawn as it was
+// before (<id>~then) is the same as that one in an option that leaves it alone.
+const relKey = (r) => `${String(r['unique-id']).replace(/~then$/, '')}|${JSON.stringify(r['relationship-type'] || {})}`
+
+// Every option of a proposal, each as a changes file against the base, and the union of the parts and
+// connections of all of them in one order. Returns { options, union, problems }: each option is
+// { id, name, status, summary, tradeoffs, axes, questions, file, cmp }.
+function proposalOptions(doc) {
+  const problems = []
+  const base = doc.base
+  const baseQs = new Set(metaOf(base)['open-questions'] || [])
+  const seen = new Set()
+  const options = doc.options.map((o, k) => {
+    const p = metaOf(o).proposal || {}
+    const opt = p.option || {}
+    let id = opt.id || `option-${k + 1}`
+    while (seen.has(id)) id += '-'
+    seen.add(id)
+    const applied = isPatch(o) ? applyPatch(base, o) : { doc: o, problems: [] }
+    for (const x of applied.problems) problems.push(`${opt.name || id}: ${x}`)
+    const file = { basis: 'changes', descriptions: true, notes: [], then: base, now: applied.doc }
+    return {
+      id,
+      name: opt.name || id,
+      status: p.status || '',
+      summary: p.summary || '',
+      tradeoffs: Array.isArray(p.tradeoffs) ? p.tradeoffs.filter((t) => typeof t === 'string') : [],
+      axes: p.axes && typeof p.axes === 'object' ? p.axes : {},
+      questions: (metaOf(applied.doc)['open-questions'] || []).filter((q) => !baseQs.has(q)),
+      file,
+      cmp: readChanges(file),
+    }
+  })
+  // The union: the base first, then whatever each option adds, as each option draws it with what it removes
+  // put back. Each part keeps the container it has where it first appears.
+  const nodes = new Map()
+  const rels = new Map()
+  const relIds = new Set()
+  const take = (d, k) => {
+    const parent = new Map()
+    for (const r of d.relationships || []) {
+      const c = composedOf(r)
+      if (c) for (const m of c.nodes || []) if (m !== c.container && !parent.has(m)) parent.set(m, c.container)
+    }
+    for (const n of d.nodes || []) {
+      const id = n['unique-id']
+      if (!nodes.has(id)) nodes.set(id, { raw: n, parent: parent.get(id) || null, i: nodes.size })
+    }
+    for (const r of d.relationships || []) {
+      if (composedOf(r)) continue
+      const key = relKey(r)
+      if (rels.has(key)) continue
+      // A connection another option already uses under this id, going somewhere else: kept under its own id.
+      const raw = relIds.has(r['unique-id']) ? { ...r, 'unique-id': `${r['unique-id']}~${k}` } : r
+      relIds.add(raw['unique-id'])
+      rels.set(key, { raw, i: rels.size })
+    }
+  }
+  take(base, 'base')
+  options.forEach((o, k) => take(mergeModels(o.file, o.cmp, 'both').doc, k))
+  return { options, union: { nodes, rels }, problems }
+}
+
+// One option's merged document with the parts and connections only other options have added in, all in the
+// union's order, so every option lays out the same. Returns { doc, others }: others holds the node and
+// relationship ids that are there only to keep the places, and are never drawn.
+// Each flow as the base and the options have it, so a flow keeps its lanes when the option changes: `steps`, every
+// version's steps in one list (the base's first, then each option's in tab order), which sets the lanes' order;
+// `keys`, each option's steps as relationship, direction and text, to tell which steps every option shares;
+// `differs`, whether two options have it differently (a flow no option changes has nothing to compare).
+const stepKey = (rel, reverse, desc) => `${String(rel).replace(/~then$/, '')}|${reverse ? 1 : 0}|${desc || ''}`
+function optionFlows(base, options) {
+  const flows = new Map()
+  const add = (doc, id) => {
+    for (const f of (doc && doc.flows) || []) {
+      const fid = f['unique-id']
+      if (!flows.has(fid)) flows.set(fid, { steps: [], keys: new Map() })
+      const F = flows.get(fid)
+      const ts = orderedSteps(f)
+      for (const t of ts) F.steps.push({ rel: t['relationship-unique-id'], reverse: t.direction === 'destination-to-source' })
+      if (id) F.keys.set(id, new Set(ts.map((t) => stepKey(t['relationship-unique-id'], t.direction === 'destination-to-source', t.description))))
+    }
+  }
+  add(base, null)
+  for (const o of options) add(o.file.now, o.id)
+  const same = (a, b) => a.size === b.size && [...a].every((k) => b.has(k))
+  for (const F of flows.values()) {
+    const ks = [...F.keys.values()]
+    F.differs = ks.length > 1 && ks.some((k) => !same(k, ks[0]))
+  }
+  return flows
+}
+function padToUnion(doc, union) {
+  const others = { nodes: new Set(), rels: new Set() }
+  const parent = new Map()
+  for (const r of doc.relationships) {
+    const c = composedOf(r)
+    if (c) for (const m of c.nodes || []) parent.set(m, c.container)
+  }
+  const nodes = [...doc.nodes]
+  const have = new Set(nodes.map((n) => n['unique-id']))
+  for (const [id, u] of union.nodes) {
+    if (have.has(id)) continue
+    nodes.push(u.raw)
+    others.nodes.add(id)
+    if (u.parent) parent.set(id, u.parent)
+  }
+  const rels = doc.relationships.filter((r) => !composedOf(r))
+  const haveRel = new Set(rels.map(relKey))
+  for (const [key, u] of union.rels) {
+    if (haveRel.has(key)) continue
+    rels.push(u.raw)
+    others.rels.add(u.raw['unique-id'])
+  }
+  const at = (m, key) => (m.has(key) ? m.get(key).i : Infinity)
+  nodes.sort((a, b) => at(union.nodes, a['unique-id']) - at(union.nodes, b['unique-id']))
+  rels.sort((a, b) => at(union.rels, relKey(a)) - at(union.rels, relKey(b)))
+  const groups = new Map()
+  for (const n of nodes) {
+    const p = parent.get(n['unique-id'])
+    if (p) groups.set(p, [...(groups.get(p) || []), n['unique-id']])
+  }
+  for (const [container, ids] of groups) rels.push({ 'unique-id': `${container}--parts`, 'relationship-type': { 'composed-of': { container, nodes: ids } } })
+  return { doc: { ...doc, nodes, relationships: rels }, others }
 }
 
 // The changes as a short list of stops, each { text, ids, flows, edges, commits }: the written headlines when the
@@ -709,21 +911,28 @@ function stopsOf(file, cmp) {
   for (const [id, c] of real(cmp.nodes).sort((a, b) => rank[a[1].status] - rank[b[1].status])) {
     const mine = real(cmp.edges).filter(([e, x]) => !used.has(e) && [x.before, x.after].some((v) => v && (v.src === id || v.dst === id)))
     for (const [e] of mine) used.add(e)
-    const how = c.status !== 'changed' ? `${name(id)} was ${c.status}` : c.what.map((w) => factText(name(id), w)).join('; ')
+    const how = c.status !== 'changed' ? `${name(id)} was ${c.status}` : c.what.map((w) => factText(name(id), w).replace(/\.$/, '')).join('; ')
     const links = mine.length ? `, with ${mine.length} connection${mine.length > 1 ? 's' : ''}` : ''
     stops.push({ text: `${how}${c.status === 'changed' ? '' : links}.`, ids: [id], edges: mine.map(([e]) => e), flows: [], commits: [] })
   }
   for (const [e, c] of real(cmp.edges)) {
     if (used.has(e)) continue
     const x = c.after || c.before
-    stops.push({ text: c.status === 'changed' ? `${name(x.src)} → ${name(x.dst)}: ${c.what.map((w) => `${w.before || 'none'} became ${w.after || 'none'}`).join('; ')}.` : `${name(x.src)} ${c.status === 'added' ? 'now calls' : 'no longer calls'} ${name(x.dst)}.`, ids: [], edges: [e], flows: [], commits: [] })
+    const edgeFact = (w) => (w.field === 'description' ? newWords(w) || 'carries something else' : `${w.before || 'none'} became ${w.after || 'none'}`)
+    stops.push({ text: c.status === 'changed' ? `${name(x.src)} → ${name(x.dst)}: ${c.what.map(edgeFact).join('; ').replace(/\.$/, '')}.` : `${name(x.src)} ${c.status === 'added' ? 'now calls' : 'no longer calls'} ${name(x.dst)}.`, ids: [], edges: [e], flows: [], commits: [] })
   }
   for (const [id, c] of real(cmp.flows)) stops.push({ text: `The flow “${(c.after || c.before).name}” ${c.status === 'changed' ? `changed: ${stepCount(c)}` : `was ${c.status}`}.`, ids: [], edges: [], flows: [id], commits: [] })
   return stops
 }
 
+// A new description says what changed when it only adds to the old one, which is how a proposal reads.
+const newWords = (w) => {
+  const rest = w.before && w.after.startsWith(w.before) ? w.after.slice(w.before.length).trim() : ''
+  return rest ? rest : ''
+}
 const factText = (name, w) =>
-  w.field === 'container' ? `${name} moved from ${w.before} to ${w.after}`
+  w.field === 'description' ? (newWords(w) ? `${name}: ${newWords(w)}` : `${name} works differently.`)
+  : w.field === 'container' ? `${name} moved from ${w.before} to ${w.after}`
   : !w.before ? `${name} gained an ${w.field} (${w.after})`
   : !w.after ? `${name} lost an ${w.field} (${w.before})`
   : `${name}: ${w.before} became ${w.after}`
@@ -1776,6 +1985,10 @@ button:disabled { opacity: .4; cursor: default; }
 .seq-msg.todo .seq-proto { opacity: .5; }
 .seq-msg.active .seq-proto { fill: var(--_fg); stroke: var(--_tint); }
 .seq-msg.active .seq-label { fill: var(--_fg); }
+/* A proposal's flow: lifelines only other options call, and steps every option shares, step back. */
+.node.idle, .life.idle { opacity: .3; }
+.seq-msg.same:not(.active, :hover) .seq-label { fill: color-mix(in srgb, var(--_muted) 65%, var(--_surface)); }
+.seq-msg.same:not(.active) .line { opacity: .35; }
 .seq-msg:hover .seq-label { fill: var(--_fg); }
 /* Changes between two points in time. Each kind has its own colour and its own badge, and what is removed has
    dashed arrows, so none is told by colour alone. A changed box is a soft fill without an outline,
@@ -1818,6 +2031,14 @@ button:disabled { opacity: .4; cursor: default; }
 .seq-msg.c-removed .chg-row, .seq-msg.c-removed .plate { fill: color-mix(in srgb, var(--_del) 9%, var(--_surface)); }
 .seq-msg.c-added .line { stroke: var(--_add); opacity: 1; } .seq-msg.c-removed .line { stroke: var(--_del); stroke-dasharray: 4 4; opacity: .8; }
 .seq-msg.c-removed .seq-label { text-decoration: line-through; }
+.panel .pitch { font-size: calc(13px + var(--_up, 0px)); line-height: 1.5; margin: 0 0 8px; }
+.panel ul.tradeoffs { list-style: disc; margin: 0 0 8px; padding: 0 0 0 18px; font-size: calc(13px + var(--_up, 0px)); line-height: 1.45; }
+.panel ul.tradeoffs li { padding: 2px 0; } .panel ul.tradeoffs li::marker { color: var(--_muted); }
+.panel .brief { margin: 14px 0 18px; }
+/* Scrolled, "What it changes" pins under the option's name (--_head is the name's height). */
+.panel h3.subhead { position: sticky; top: calc(var(--_head, 47px) - 12px); z-index: 1; margin: 0 -16px; padding: 10px 16px; line-height: 22px; background: var(--_surface); border-bottom: 1px solid var(--_border); }
+:host(.narrow) .panel h3.subhead { position: static; margin: 0; padding-left: 0; padding-right: 0; }
+.panel ul.questions li { margin: 0 0 6px; }
 .dchip { display: inline-block; font-size: calc(11px + var(--_up, 0px)); font-weight: 600; border-radius: 999px; padding: 0 8px; margin: 0 6px 0 0; color: var(--_muted); background: var(--_grey); }
 .dchip.added { color: var(--_add); background: color-mix(in srgb, var(--_add) 14%, var(--_surface)); }
 .dchip.changed { color: var(--_chg); background: color-mix(in srgb, var(--_chg) 14%, var(--_surface)); }
@@ -1852,6 +2073,9 @@ button:disabled { opacity: .4; cursor: default; }
 .bar .difftabs button:hover:not(:disabled) { border-color: transparent; background: none; color: var(--_fg); }
 .difftabs button[aria-pressed='true'], .bar .difftabs button[aria-pressed='true']:hover:not(:disabled) { border-bottom-color: var(--_fg); color: var(--_fg); font-weight: 600; }
 /* Bold is wider: each tab keeps room for it, so picking one doesn't shift the other. */
+:host(.flowopts) .bar > .row:first-child { flex-wrap: wrap; }
+:host(.flowopts) .difftabs:not([hidden]) { display: flex; flex: 1 0 100%; gap: 20px; margin: -6px 0 10px; border-bottom: 1px solid var(--_border); }
+:host(.flowopts) .difftabs button { font-size: calc(var(--_tab-fs) - 3px); padding-bottom: 8px; }
 .difftabs button::after { content: attr(data-text); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .diffrow { padding-top: 12px; }
 /* Then and Now are one control with two halves, since one of them is always on; the half that is on is filled
@@ -1892,7 +2116,7 @@ button:disabled { opacity: .4; cursor: default; }
 
 class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   static get observedAttributes() {
-    return ['src', 'theme', 'audience', 'view', 'flow', 'diff']
+    return ['src', 'theme', 'audience', 'view', 'flow', 'diff', 'option']
   }
 
   constructor() {
@@ -2061,6 +2285,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (!this.$) return
     if (name === 'src' || name === 'audience' || name === 'view' || name === 'flow' || name === 'diff') this.load()
     if (name === 'theme') this.applyTheme()
+    if (name === 'option' && this.prop) this.setOption(this.getAttribute('option'))
   }
 
   // ---- theme: follow the host page, unless forced with theme="light|dark"
@@ -2109,8 +2334,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       return
     }
     if (!doc || token !== this._loadId) return
-    this.file = this.cmp = this.marks = this.models = null
-    if (isChanges(doc)) doc = this.openChanges(doc)
+    this.file = this.cmp = this.marks = this.models = this.others = null
+    if (isProposals(doc)) doc = this.openProposals(doc, keep)
+    else this.prop = null
+    if (isChanges(doc)) doc = this.openChanges(doc, doc.opt)
     this.doc = doc
     this.views = viewsOf(doc)
     const fixed = this.getAttribute('audience')
@@ -2130,6 +2357,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       this.readState(new URLSearchParams(keep.state))
       this.s.edge = keep.edge
     } else this.readHash()
+    // A part only another option has keeps its place here, but there is nothing to select.
+    if (this.others && this.others.nodes.has(this.s.node)) this.s.node = null
     this.update(false)
   }
 
@@ -2232,24 +2461,65 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // Reads a changes file: what changed, and one model per side. All of them hold the same parts and
   // connections, so every side lays out the same and nothing moves between them; they differ in whose
   // flows they have. Returns the document to load.
-  openChanges(file) {
+  openChanges(file, opt) {
     this.file = file
-    this.cmp = readChanges(file)
+    this.cmp = opt ? opt.cmp : readChanges(file)
     this.models = {}
     let doc
     for (const side of ['then', 'now', 'both']) {
-      const g = mergeModels(file, this.cmp, side)
+      const g = mergeModels(file, this.cmp, side, opt && this.prop.union)
       this.models[side] = parseModel(g.doc)
       this.marks = { nodes: g.nodes, edges: g.edges }
+      this.others = g.others || null
       doc = g.doc
     }
     this.stops = stopsOf(file, this.cmp)
     this._opened = new Set() // flows whose changed steps have been unfolded once
     const fixed = this.getAttribute('diff')
-    // With nothing to walk through, it opens on the map.
-    this._firstDiff = this.stops.length ? DIFFS[0][0] : 'all'
+    // With nothing to walk through, it opens on the map. A proposal's options take the tabs' place, on the map.
+    this._firstDiff = this.stops.length && !opt ? DIFFS[0][0] : 'all'
+    if (opt) {
+      this.s.diff = 'all'
+      return doc
+    }
     this.s.diff = DIFFS.some(([id]) => id === fixed) ? fixed : this._firstDiff
     return doc
+  }
+
+  // Reads a proposals file and opens one option, as a changes file whose parts all options share. The option is
+  // the one the reader picked, else calmview-option in the link, else option="…", else the first.
+  openProposals(doc, keep) {
+    if (!this.prop || this.prop.doc !== doc) {
+      const { options, union, problems } = proposalOptions(doc)
+      const marked = new Set([...union.nodes.keys()].filter((id) => options.some((o) => !o.cmp.B.N.has(id) || (o.cmp.nodes.get(id) && o.cmp.nodes.get(id).status !== 'reworded'))))
+      this.prop = { doc, options, union, problems, marked, flows: optionFlows(doc.base, options), current: null }
+    }
+    const P = this.prop
+    const known = (id) => (id && P.options.some((o) => o.id === id) ? id : null)
+    const hash = (q) => new URLSearchParams(q).get('calmview-option')
+    const id =
+      known(this._option) ||
+      known(keep && hash(keep.state)) ||
+      known(this.hasAttribute('deep-links') ? hash(location.hash.slice(1)) : null) ||
+      known(this.getAttribute('option')) ||
+      P.options[0].id
+    this._option = null
+    P.current = id
+    const opt = P.options.find((o) => o.id === id)
+    return { ...opt.file, opt }
+  }
+  // Switches to another option, keeping the place: the same parts are where they were, so only the marks change.
+  setOption(id) {
+    if (!this.prop || this.prop.current === id) return
+    this._option = id
+    this.swap(this._model).then(() => this.writeHash())
+    this.dispatchEvent(new CustomEvent('calmview-option', { detail: { id }, bubbles: true, composed: true }))
+  }
+  get option() {
+    return this.prop ? this.prop.current : null
+  }
+  set option(id) {
+    this.setOption(id)
   }
 
   // Whose side the diagram shows: 'then', 'now', or 'both' for now with what is gone put back and marked.
@@ -2309,6 +2579,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const side = this.side()
     if (!side) return false
     const off = (x) => {
+      // Another option's part keeps its place in this one, empty.
+      if (this.others && this.others.nodes.has(x)) return true
       const m = this.marks.nodes.get(x)
       return side !== 'both' && !!m && !!m.side && m.side !== side
     }
@@ -2317,6 +2589,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return !!n.meta['category-group'] && n.children.every(off)
   }
   edgeGone(e) {
+    if (this.others && this.others.rels.has(e.relId)) return true
     const m = this.marks.edges.get(e.id)
     if (!m || !m.side) return false
     return this.side() !== 'both' && m.side !== this.side()
@@ -2417,12 +2690,25 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     flowsides.hidden = !twoSided
     if (!this.cmp) return
     const btn = (act, id, text, on, title) => `<button type="button" data-act="${act}" data-id="${id}" aria-pressed="${on}"${title ? ` title="${esc(title)}"` : ''} data-text="${esc(text)}">${esc(text)}</button>`
-    const sides = (at) => btn('at', 'then', 'Then', at === 'then') + btn('at', 'now', 'Now', at !== 'then')
+    const P = this.prop
+    const cur = P && P.options.find((o) => o.id === P.current)
+    const nowText = cur ? `With ${(/^([A-Z0-9]{1,3})[:.]\s/.exec(cur.name) || [, 'this option'])[1]}` : 'Now'
+    const sides = (at) => btn('at', 'then', P ? 'Today' : 'Then', at === 'then', P ? 'The base, as it is' : '') + btn('at', 'now', nowText, at !== 'then', cur ? cur.name : '')
     if (twoSided) this.redraw(flowsides, sides(s.flowAt))
-    if (s.flow) return
+    // A proposal's options are the tabs; the map shows one at a time. They stay over a flow too, above its title,
+    // so a flow can be compared option by option without leaving it.
+    const options = () => P.options.map((o) => btn('option', o.id, o.name, o.id === P.current, firstSentence(o.summary) || o.name)).join('')
+    this.classList.toggle('flowopts', !!s.flow && !!P && P.options.length > 1)
+    if (s.flow) {
+      difftabs.hidden = !this.classList.contains('flowopts')
+      difftabs.setAttribute('aria-label', 'Options')
+      if (!difftabs.hidden) this.redraw(difftabs, options())
+      return
+    }
     // A tab per way of showing changes, and under them the controls of the one that is open.
-    difftabs.hidden = this.hasAttribute('diff')
-    this.redraw(difftabs, DIFFS.map(([id, text, title]) => btn('diff', id, text, s.diff === id, title)).join(''))
+    difftabs.hidden = P ? P.options.length < 2 : this.hasAttribute('diff')
+    difftabs.setAttribute('aria-label', P ? 'Options' : 'How to show the changes')
+    this.redraw(difftabs, P ? options() : DIFFS.map(([id, text, title]) => btn('diff', id, text, s.diff === id, title)).join(''))
     const point = s.diff === 'all' ? `<div class="sides" role="group" aria-label="Point in time">${sides(s.at)}</div>` : ''
     let tour = ''
     if (s.diff === 'tour') {
@@ -2450,6 +2736,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const { act, id, go } = b.dataset
     if (go) this.goStop((this.s.stop || 0) + (go === '__next' ? 1 : -1))
     else if (act === 'diff') this.setDiff(id)
+    else if (act === 'option') return this.setOption(id)
     else if (act === 'at') this.s[this.s.flow ? 'flowAt' : 'at'] = id
     else if (act === 'flow') this.openFlow(id)
     this.update()
@@ -2460,10 +2747,34 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   // Anything that isn't a container in the current view opens nothing.
   startOpen() {
     if (!this.m) return new Set()
+    const set = new Set()
     for (const id of [this.getAttribute('view'), this.m.meta.start]) {
-      if (id && this.m.N.has(id) && this.m.N.get(id).children.length) return new Set(this.m.path(id))
+      if (id && this.m.N.has(id) && this.m.N.get(id).children.length) {
+        for (const p of this.m.path(id)) set.add(p)
+        break
+      }
     }
-    return new Set()
+    // A proposal opens every container that holds a change in any option, so every option's changes show and
+    // switching options opens or closes nothing.
+    if (this.prop) for (const p of this.optionsOpen()) set.add(p)
+    return set
+  }
+  optionsOpen() {
+    const set = new Set()
+    const M = this.models.both
+    const around = (id) => (M.N.has(id) ? M.path(id).slice(0, -1) : [])
+    for (const o of this.prop.options) {
+      for (const [id, c] of o.cmp.nodes) if (c.status !== 'reworded') for (const p of around(id)) set.add(p)
+      for (const [, c] of o.cmp.edges) {
+        if (c.status === 'reworded') continue
+        const e = c.after || c.before
+        const b = around(e.dst)
+        for (const p of around(e.src)) if (b.includes(p)) set.add(p)
+        // A connection between two containers' parts is drawn when both ends are: open the containers of both.
+        for (const p of [...around(e.src), ...b]) set.add(p)
+      }
+    }
+    return set
   }
 
   // The flow the embed opens on: the flow="…" attribute, when the current view has that flow.
@@ -2483,7 +2794,15 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   }
   set state(v) {
     if (!this.m) return
+    // Another option of a proposal is another model: open it in that place.
+    const o = this.prop && new URLSearchParams(v).get('calmview-option')
+    if (o && o !== this.prop.current && this.prop.options.some((x) => x.id === o)) {
+      this._option = o
+      this.load({ state: String(v), edge: null })
+      return
+    }
     this.readState(new URLSearchParams(v))
+    if (this.others && this.others.nodes.has(this.s.node)) this.s.node = null
     this.update(false)
   }
   swap(model) {
@@ -2638,7 +2957,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (!this.hasAttribute('deep-links')) return
     // Keep the page's own hash parts (e.g. a heading anchor, say) exactly
     // as they were; only rewrite the calmview-* keys the map owns.
-    const own = /^calmview-(audience|view|node|flow|step|unfold|expand|open|squash|diff|at|stop)(=|$)/
+    const own = /^calmview-(audience|view|node|flow|step|unfold|expand|open|squash|diff|at|stop|option)(=|$)/
     const keep = location.hash.slice(1).split('&').filter((part) => part && !own.test(part))
     const h = [...keep, this.stateParams().toString()].filter(Boolean).join('&')
     const url = location.pathname + location.search + (h ? '#' + h : '')
@@ -2653,6 +2972,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // Empty for All details, where another view is the one it opens with.
     if (this.views.length && !this.getAttribute('audience')) p.set('calmview-audience', this.s.audience || '')
     if (this.s.node) p.set('calmview-node', this.s.node)
+    if (this.prop) p.set('calmview-option', this.prop.current)
     if (this.cmp) {
       if (this.s.diff !== this._firstDiff && !this.hasAttribute('diff')) p.set('calmview-diff', this.s.diff)
       if (this.side() === 'then') p.set('calmview-at', 'then')
@@ -2749,7 +3069,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return this.m.anySources ? !(Array.isArray(n.meta.sources) && n.meta.sources.length) : false
   }
   shown(id) {
-    const changed = this.cmp && this.marks.nodes.has(id)
+    // On a proposal, a part any option changes is shown in every option, so all of them lay out the same.
+    const changed = this.cmp && (this.marks.nodes.has(id) || (!!this.prop && this.prop.marked.has(id)))
     return this.s.infra || changed || !this.isInfra(id)
   }
 
@@ -3159,7 +3480,19 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const up = (id) => this.m.path(id).find((a) => sq.has(a)) || id
     const hops = this.flowHops(flow).map((h) => ({ ...h, from: up(h.from), to: up(h.to) }))
     const firstUse = (id) => hops.findIndex((h) => h.from === id || h.to === id)
-    const ids = [...new Set(hops.flatMap((h) => [h.from, h.to]))].sort((x, y) => firstUse(x) - firstUse(y))
+    const own = [...new Set(hops.flatMap((h) => [h.from, h.to]))].sort((x, y) => firstUse(x) - firstUse(y))
+    // On a proposal, a flow has a lifeline for every part any option's version of it calls, in one order, so
+    // switching option moves none; those this option doesn't call are drawn faint (idle).
+    const PF = this.prop && this.prop.flows.get(flow.id)
+    let ids = own
+    if (PF) {
+      const ends = PF.steps.flatMap(({ rel, reverse }) => {
+        const e = this.m.edges.find((x) => x.relId === rel)
+        return e ? [up(reverse ? e.dst : e.src), up(reverse ? e.src : e.dst)] : []
+      })
+      ids = [...new Set([...ends, ...own])]
+    }
+    const used = new Set(own)
     const { root, framed } = this.flowGroups(ids)
     const GAP = 14 // between lifeline columns
     const PAD = 16 // a band's inset around its columns
@@ -3214,6 +3547,10 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // A phase is a header row before its first step: its name over a rule across the whole width.
     const phases = []
     const PH = 40
+    // A step every option has, word for word, is drawn faint, so what this option does differently stands out.
+    // Only with two options or more to compare, and on the option's side, not on Today's.
+    const keys = PF && PF.differs && this.side() !== 'then' ? [...PF.keys.values()] : []
+    const sameStep = (st) => keys.length > 1 && keys.every((k) => k.has(stepKey(this.m.edges.find((e) => e.id === st.rel)?.relId || st.rel, st.reverse, st.desc)))
     const rows = hops.map((h) => {
       const ph = (flow.phases || []).findIndex((p) => p.at === h.i)
       if (ph >= 0) {
@@ -3241,7 +3578,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const under = proto && h.from !== h.to ? 12 : 0
       // A step with steps under it: a button at the end of its arrow shows and hides them.
       const fold = h.step.kids ? { open: !!h.step.open, n: h.step.kids } : null
-      const row = { ...h, y, lines, fold, full: text, proto, lx, ax: a.cx, bx: b.cx, h: 12 + lines.length * LINE + (h.from === h.to ? 28 : 14) + under }
+      const row = { ...h, y, lines, fold, full: text, proto, lx, ax: a.cx, bx: b.cx, h: 12 + lines.length * LINE + (h.from === h.to ? 28 : 14) + under, same: sameStep(h.step) }
       y += row.h
       return row
     })
@@ -3254,7 +3591,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     }
     const gap = HEAD_GAP
     const H = bottom
-    return { kind: 'seq', ids: [...cols.keys()], cols, sizes, frames, framed, squashed: new Set([...cols.keys()].filter((id) => sq.has(id))), rows, phases, headTop, headH, gap, bottom, W, H }
+    return { kind: 'seq', ids: [...cols.keys()], cols, sizes, frames, framed, idle: new Set(ids.filter((id) => !used.has(id))), squashed: new Set([...cols.keys()].filter((id) => sq.has(id))), rows, phases, headTop, headH, gap, bottom, W, H }
   }
 
   renderSeq(view, flow) {
@@ -3277,7 +3614,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // Lifelines and their heads; the current step's two stay at full strength.
     const lifeTop = view.headTop + view.headH
     for (const [id, c] of view.cols) {
-      const on = active && (active.from === id || active.to === id) ? ' on' : ''
+      const on = (active && (active.from === id || active.to === id) ? ' on' : '') + (view.idle.has(id) ? ' idle' : '')
       out.push(`<line class="life${on}" x1="${r1(c.cx)}" y1="${r1(lifeTop)}" x2="${r1(c.cx)}" y2="${r1(view.bottom)}"/>`)
       // The stub of it in the heads strip's bottom gap, so the line runs on unbroken.
       heads.push(`<line class="life${on}" x1="${r1(c.cx)}" y1="${r1(lifeTop)}" x2="${r1(c.cx)}" y2="${r1(lifeTop + view.gap)}"/>`)
@@ -3291,7 +3628,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       const squashed = view.squashed.has(id)
       // A squashed container's head is drawn as a stack, and clicking it opens the band again.
       heads.push(this.nodeMarkup(n, b, z.lines, {
-        cls: [view.framed.has(id) && 'container', squashed && 'squashed', active && (active.from === id || active.to === id) && 'active'],
+        cls: [view.framed.has(id) && 'container', squashed && 'squashed', active && (active.from === id || active.to === id) && 'active', view.idle.has(id) && 'idle'],
         change: squashed ? this.dNode(id) : this.dOwn(id),
         attrs: squashed ? ` data-squash="${esc(id)}" tabindex="0" role="button"` : '',
         label: n.name + (squashed ? ', squashed; press to show its parts' : ''),
@@ -3309,7 +3646,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     for (const r of view.rows) {
       const ay = r.y + r.h - 12 - (r.proto && r.from !== r.to ? 12 : 0)
       const async = this.m.brokers.has(r.from) || this.m.brokers.has(r.to)
-      let cls = 'edge seq-msg' + (async ? ' async' : '')
+      let cls = 'edge seq-msg' + (async ? ' async' : '') + (r.same ? ' same' : '')
       const chg = this.marked() ? { gone: 'removed' }[r.step.change] || r.step.change : ''
       if (chg) cls += ` c-${chg}`
       let marker = 'mk'
@@ -4008,6 +4345,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // The list of changes keeps where it was scrolled, and the focus on the row or link that was used.
     const at = old && { top: old.scrollTop, focus: old.contains(this.shadowRoot.activeElement) && [...old.querySelectorAll('button, a')].indexOf(this.shadowRoot.activeElement) }
     p.innerHTML = html && `<div class="pin">${html}</div>`
+    const head = list && p.querySelector('.phead')
+    if (head) p.firstElementChild.style.setProperty('--_head', `${head.offsetHeight}px`)
     if (at) {
       p.firstElementChild.scrollTop = at.top
       if (at.focus !== false) p.querySelectorAll('button, a')[at.focus]?.focus({ preventScroll: true })
@@ -4198,9 +4537,13 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   changesPanel() {
     const { cmp, file, stops } = this
     const s = this.s
-    const parts = [cardHead('All changes', 'hide-details')]
-    if (!stops.length) parts.push(`<p>The architecture is the same at both points.</p>`)
-    else parts.push(`<ol class="stops">${stops.map((st, i) => `<li><button type="button" data-act="stop" data-id="${i}" aria-pressed="${s.spot === i}">${leadOf(st.text)}</button>${this.stopLinks(st)}</li>`).join('')}</ol>`)
+    const opt = file.opt
+    const parts = [cardHead(opt ? esc(opt.name) : 'All changes', 'hide-details')]
+    if (opt) parts.push(this.optionText(opt))
+    // A flow that changed has its own line under Flows, so the list leaves it out; the walkthrough keeps it.
+    const listed = stops.map((st, i) => [st, i]).filter(([st]) => st.ids.length || st.edges.length || !st.flows.length)
+    if (!stops.length) parts.push(opt ? `<p>This option changes nothing on the map.</p>` : `<p>The architecture is the same at both points.</p>`)
+    else if (listed.length) parts.push(`<ol class="stops">${listed.map(([st, i]) => `<li><button type="button" data-act="stop" data-id="${i}" aria-pressed="${s.spot === i}">${leadOf(st.text)}</button>${this.stopLinks(st)}</li>`).join('')}</ol>`)
     const flows = [...cmp.flows].filter(([, c]) => c.status !== 'reworded')
     if (flows.length) parts.push(`<h4>Flows</h4><ul class="plain">${flows.map(([id, c]) => `<li>${statusChip(c.status)}<a href="#" data-act="flow" data-id="${esc(id)}">${esc(this.flowName(id))}</a> <span class="muted">${esc(stepCount(c))}</span></li>`).join('')}</ul>`)
     const n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`
@@ -4210,7 +4553,21 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       parts.push(`<h4>Not on the map</h4><p>${n(total, 'changed file')}: ${off.slice(0, 4).map(([k, v]) => `${esc(k)} (${v})`).join(', ')}${off.length > 4 ? ' and others' : ''}.</p>`)
     }
     if (cmp.corrections.length) parts.push(`<p class="muted">${n(cmp.corrections.length, 'difference')} left unmarked: no changed file explains ${cmp.corrections.length === 1 ? 'it, so it comes' : 'them, so they come'} from the model being corrected.</p>`)
+    if (opt && opt.questions.length) parts.push(`<h4>Open questions</h4><ul class="plain questions">${opt.questions.map((q) => `<li>${inlineCode(q)}</li>`).join('')}</ul>`)
+    if (opt && this.prop.problems.length) parts.push(`<p class="muted">${esc(this.prop.problems.join('; '))}</p>`)
     return parts.join('')
+  }
+  // A proposal option's pitch, then its pros, cons and risks as sections of their own, above what it changes.
+  // Trade-offs start "Pro:", "Con:" or "Risk:"; any other is a note.
+  optionText(opt) {
+    const kind = (t) => (/^pro:/i.test(t) ? 'pro' : /^con:/i.test(t) ? 'con' : /^risk:/i.test(t) ? 'risk' : 'note')
+    const heads = { pro: 'Pros', con: 'Cons', risk: 'Risks', note: 'Notes' }
+    const sections = Object.keys(heads).map((k) => {
+      const items = opt.tradeoffs.filter((t) => kind(t) === k)
+      return items.length ? `<h4>${heads[k]}</h4><ul class="tradeoffs">${items.map((t) => `<li class="${k}">${inlineCode(t.replace(/^(pro|con|risk):\s*/i, '').replace(/^[a-z]/, (c) => c.toUpperCase()))}</li>`).join('')}</ul>` : ''
+    })
+    const brief = (opt.summary ? `<p class="pitch">${inlineCode(opt.summary)}</p>` : '') + sections.join('')
+    return (brief ? `<div class="brief">${brief}</div>` : '') + `<h3 class="subhead">What it changes</h3>`
   }
 
   // What happened to a part, at the top of its card, with the old value of each fact that changed.
@@ -4221,7 +4578,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
   }
   factRows(what) {
     const rows = what.filter((w) => w.field !== 'steps')
-    return rows.length ? `<dl class="facts">${rows.map((w) => `<dt>${esc(w.field)}</dt><dd>${changeText(w)}</dd>`).join('')}</dl>` : ''
+    // A description that only gained words shows those words.
+    const text = (w) => (w.field === 'description' && newWords(w) ? `<ins>${esc(newWords(w))}</ins>` : changeText(w))
+    return rows.length ? `<dl class="facts">${rows.map((w) => `<dt>${esc(w.field === 'description' && newWords(w) ? 'adds' : w.field)}</dt><dd>${text(w)}</dd>`).join('')}</dl>` : ''
   }
   kindLabel(n) {
     if (n.meta.kind === 'domain') return 'domain'
@@ -4768,4 +5127,4 @@ function text(n, b, lines, kind) {
 }
 
 if (globalThis.customElements && !customElements.get('calmview-map')) customElements.define('calmview-map', CalmviewMap)
-export { CalmviewMap, parseModel, layered, viewsOf, applyView, exportView, compareModels, readChanges, mergeModels, isChanges }
+export { optionFlows, CalmviewMap, parseModel, layered, viewsOf, applyView, exportView, compareModels, readChanges, mergeModels, isChanges, isProposals, isPatch, applyPatch, proposalOptions }

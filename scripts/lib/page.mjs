@@ -20,9 +20,11 @@ const bad = (msg) => {
 
 export function pageOf(model, { viewer, viewerSource, name, title: titleArg, audience, diff, stepWidth = '480', themeCss = '' }) {
   const changes = model.basis === 'changes' ? model : null
-  for (const m of changes ? [changes.then, changes.now] : [model]) if (!Array.isArray(m?.nodes) || !m.nodes.length) bad(`${name} has no nodes`)
+  const proposals = model.basis === 'proposals' ? model : null
+  for (const m of changes ? [changes.then, changes.now] : proposals ? [proposals.base] : [model]) if (!Array.isArray(m?.nodes) || !m.nodes.length) bad(`${name} has no nodes`)
   // Headlines and commit subjects could name parts a view hides, so a changes page is for readers of the full model.
   if (changes && audience) bad('a changes page takes no --audience')
+  if (proposals && audience) bad('a proposals page takes no --audience')
   if (diff && !changes) bad('--diff only applies to a changes file')
   let viewName = ''
   if (audience) {
@@ -38,18 +40,22 @@ export function pageOf(model, { viewer, viewerSource, name, title: titleArg, aud
     titleArg ||
     (changes
       ? `${changes.now.name || 'Architecture'}: changes${changes.from ? ` since ${day(changes.from.day || changes.from.date)}` : ''}`
+      : proposals
+      ? `${proposals.feature ? `${proposals.feature.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase())}: ` : ''}${count(proposals.options.length, 'option')} for ${proposals.base.name || 'the system'}`
       : `${model.name || name} architecture${viewName ? ` for ${viewName.toLowerCase()}s` : ''}`)
   // Linked when the model names its repository by URL, as the viewer does for the commits it lists.
   const repo = String(Object.assign({}, ...[changes?.now.metadata || {}].flat()).repository || '').replace(/\/$/, '')
   const commit = (hash) => (/^https?:\/\//.test(repo) ? `<a href="${escHtml(`${repo}/commit/${hash}`)}" target="_blank" rel="noopener">${escHtml(hash)}</a>` : escHtml(hash))
   const about = changes?.from
     ? [`From ${day(changes.from.date)} (${commit(changes.from.commit)}) to ${day(changes.to.date)} (${commit(changes.to.commit)}), ${count(changes.range.commits, 'commit')}, ${count(changes.range.files, 'file')} changed`, ...(changes.notes || []).map(escHtml)].join('. ')
+    : proposals?.brief
+    ? escHtml(proposals.brief)
     : ''
   const attrs = `deep-links pin-steps step-width="${stepWidth}"${diff ? ` diff="${diff}"` : ''}`
   // Inside <script type="application/json">, escape "<" so no "</script>" or "<!--" can end the block early.
   const modelJson = JSON.stringify(model).replace(/</g, '\\u003c')
 
-  const shown = changes ? changes.now : model
+  const shown = changes ? changes.now : proposals ? proposals.base : model
   const summary = `${shown.nodes.length} nodes, ${(shown.relationships || []).length} relationships, ${(shown.flows || []).length} flows`
   const html = `<!doctype html>
 <html lang="en">

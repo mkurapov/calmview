@@ -7,6 +7,8 @@
 //   either form with --audience <view id>: publish one audience view from metadata.views only
 //   either form with a <name>.changes.json from changes.mjs: the same system at two points in time
 //   any form with --step-width <px>: the narrowest a flow step's text wraps to (default 480 on pages)
+//   node render.mjs <option.proposal.json | proposals dir> ... -o <out.html> [--base <model>]
+//       a proposal's options as tabs over the base, every option on one layout
 //
 // Changes: the page opens on the current map with what changed marked on it. --diff <style> pins one way of
 // showing it (all or tour) and drops the picker.
@@ -21,6 +23,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { pageOf } from './lib/page.mjs'
+import { optionFiles, PATCH, readProposals } from './lib/proposals.mjs'
 import { themeToCss } from './lib/theme.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -50,16 +53,20 @@ const titleArg = opt('--title')
 const themeFile = opt('--theme')
 const audience = opt('--audience')
 const diff = opt('--diff')
+const baseArg = opt('--base')
 if (diff && !['all', 'tour'].includes(diff)) fail('--diff is one of all, tour')
 // A page has the room a docs embed may not: wrap flow steps wider so each reads in a line or two.
 const stepWidth = opt('--step-width') ?? '480'
 if (!/^\d+$/.test(stepWidth)) fail('--step-width needs a number of pixels')
 const unknownOpt = args.find((a) => a.startsWith('-'))
 if (unknownOpt) fail(`unknown option ${unknownOpt}`)
-if (args.length > 1) fail('give one model or changes file')
+const proposalFiles = optionFiles(args)
+const isProposal = !!baseArg || (args.length > 0 && proposalFiles.length > 0 && proposalFiles.every((f) => f.endsWith(PATCH)))
+if (!isProposal && args.length > 1) fail('give one model or changes file, or the options of a proposal (*.proposal.json, or their folder)')
+if (isProposal && componentDir) fail('a proposals page takes no --component')
 const input = args[0]
 if (!input || (!out && !componentDir)) {
-  fail('usage: render.mjs <model.architecture.json | name.changes.json> (-o <out.html> | --component <dir>) [--title <text>] [--theme <theme.json>] [--audience <view id>] [--diff <style>]')
+  fail('usage: render.mjs <model.architecture.json | name.changes.json> (-o <out.html> | --component <dir>) [--title <text>] [--theme <theme.json>] [--audience <view id>] [--diff <style>]\n       render.mjs <option.proposal.json | dir> ... -o <out.html> [--base <model>] [--title <text>] [--theme <theme.json>]')
 }
 
 const readJson = (f, what) => {
@@ -76,11 +83,21 @@ const readJson = (f, what) => {
   }
 }
 
-let model = readJson(input, 'model')
+const viewer = await import(pathToFileURL(viewerPath).href)
+let model
+if (isProposal) {
+  try {
+    const r = readProposals(proposalFiles, { viewer, base: baseArg })
+    for (const w of r.warnings) console.warn(`warn ${w}`)
+    model = r.doc
+  } catch (e) {
+    fail(e.message)
+  }
+} else model = readJson(input, 'model')
 const themeCss = themeFile ? themeToCss(readJson(themeFile, 'theme')) : ''
 let page
 try {
-  page = pageOf(model, { viewer: await import(pathToFileURL(viewerPath).href), viewerSource: readFileSync(viewerPath, 'utf8'), name: basename(input), title: titleArg, audience, diff, stepWidth, themeCss })
+  page = pageOf(model, { viewer, viewerSource: readFileSync(viewerPath, 'utf8'), name: basename(input), title: titleArg, audience, diff, stepWidth, themeCss })
 } catch (e) {
   fail(e.message)
 }

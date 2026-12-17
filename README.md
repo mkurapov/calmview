@@ -60,6 +60,16 @@ node scripts/render.mjs system.changes.json -o changes.html
 
 The page shows the changes two ways: a walkthrough of one change at a time, or all changes marked on one map. `--diff <tour|all>` pins one. To try them on a made-up shop, run `node dev/fixtures/shop.mjs`, then `node dev/serve.mjs` and pick `shop.changes`.
 
+## Compare a proposal's options
+
+A proposal is a few options for one change, each a patch against the current model (`<option>.proposal.json`, with `metadata.basis: "proposal"`). Render them together:
+
+```bash
+node scripts/render.mjs examples/proposals/grant-spent-amounts -o proposals.html
+```
+
+The options are tabs in the map's toolbar, each marking what it adds, changes and removes, with its pitch and trade-offs in the side panel. Every option is laid out with the parts of all the others, so a part stays where it is when you switch tabs and only the marks change. The tabs stay over a flow too, on lanes that don't move, with the steps every option shares drawn faint. Today / With A switches to the model as it is. The design is in [docs/proposals-spec.md](docs/proposals-spec.md).
+
 ## Preview in VS Code
 
 The extension in [`vscode/`](vscode/README.md) shows the map next to the JSON, live as you edit, with the validator's findings in the Problems panel, and exports the same page `render.mjs` writes. It isn't on the Marketplace yet; build and install it with:
@@ -91,6 +101,7 @@ Add `pin-steps` to keep the toolbar, lifeline heads and current phase pinned whi
 | `scripts/changes.mjs` | Compares two models and the commits between them |
 | `scripts/lib/check.mjs` | The validator's checks, shared with the VS Code extension |
 | `scripts/lib/page.mjs` | The standalone page, shared by `render.mjs` and the VS Code extension |
+| `scripts/lib/proposals.mjs` | Reads a proposal's options and their base for `render.mjs` |
 | `vscode/` | The VS Code extension |
 | `viewer/calmview.js` | The `<calmview-map>` web component, no dependencies |
 | `dev/serve.mjs` | Live preview of any models (`node dev/serve.mjs [file or dir ...] [--theme t.json]`), reloading on viewer, model or theme changes |
