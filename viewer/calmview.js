@@ -2107,6 +2107,7 @@ button:disabled { opacity: .4; cursor: default; }
 .stops b { display: block; font-weight: 600; } .stops b + span { display: block; margin-top: 4px; color: var(--_muted); }
 .panel .stops .links { position: relative; z-index: 1; width: fit-content; margin: 8px 0 0; gap: 4px 12px; }
 .panel .stops ~ h4 { margin: 24px 0 8px; }
+.panel .phead + .same { margin-top: 12px; }
 .panel .plain { list-style: none; padding: 0; } .panel .plain li { margin: 4px 0; }
 :host(.compact) .tour { align-items: stretch; gap: 4px; }
 `
@@ -4542,7 +4543,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     if (opt) parts.push(this.optionText(opt))
     // A flow that changed has its own line under Flows, so the list leaves it out; the walkthrough keeps it.
     const listed = stops.map((st, i) => [st, i]).filter(([st]) => st.ids.length || st.edges.length || !st.flows.length)
-    if (!stops.length) parts.push(opt ? `<p>This option changes nothing on the map.</p>` : `<p>The architecture is the same at both points.</p>`)
+    if (!stops.length) parts.push(`<p class="same">${opt ? 'This option changes nothing on the map.' : 'The architecture is the same at both points.'}</p>`)
     else if (listed.length) parts.push(`<ol class="stops">${listed.map(([st, i]) => `<li><button type="button" data-act="stop" data-id="${i}" aria-pressed="${s.spot === i}">${leadOf(st.text)}</button>${this.stopLinks(st)}</li>`).join('')}</ol>`)
     const flows = [...cmp.flows].filter(([, c]) => c.status !== 'reworded')
     if (flows.length) parts.push(`<h4>Flows</h4><ul class="plain">${flows.map(([id, c]) => `<li>${statusChip(c.status)}<a href="#" data-act="flow" data-id="${esc(id)}">${esc(this.flowName(id))}</a> <span class="muted">${esc(stepCount(c))}</span></li>`).join('')}</ul>`)
