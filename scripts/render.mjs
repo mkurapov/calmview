@@ -20,6 +20,7 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pageOf } from './lib/page.mjs'
 import { themeToCss } from './lib/theme.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -76,74 +77,16 @@ const readJson = (f, what) => {
 }
 
 let model = readJson(input, 'model')
-const changes = model.basis === 'changes' ? model : null
-for (const m of changes ? [changes.then, changes.now] : [model]) if (!Array.isArray(m?.nodes) || !m.nodes.length) fail(`${input} has no nodes`)
-// Headlines and commit subjects could name parts a view hides, so a changes page is for readers of the full model.
-if (changes && audience) fail('a changes page takes no --audience')
-if (diff && !changes) fail('--diff only applies to a changes file')
-let viewName = ''
-if (audience) {
-  const { viewsOf, exportView } = await import(pathToFileURL(viewerPath).href)
-  const ids = viewsOf(model).map((v) => v['unique-id'])
-  if (!ids.includes(audience)) fail(`${input} has no view "${audience}"${ids.length ? ` (views: ${ids.join(', ')})` : ' (no metadata.views)'}`)
-  viewName = viewsOf(model).find((v) => v['unique-id'] === audience).name || audience
-  model = exportView(model, audience)
-}
-const viewer = readFileSync(viewerPath, 'utf8')
-if (/<\/script/i.test(viewer)) fail('viewer source contains "</script" and cannot be inlined')
-
 const themeCss = themeFile ? themeToCss(readJson(themeFile, 'theme')) : ''
-
-const day = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
-const title =
-  titleArg ||
-  (changes
-    ? `${changes.now.name || 'Architecture'}: changes${changes.from ? ` since ${day(changes.from.day || changes.from.date)}` : ''}`
-    : `${model.name || basename(input)} architecture${viewName ? ` for ${viewName.toLowerCase()}s` : ''}`)
-const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`
-const escHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
-// Linked when the model names its repository by URL, as the viewer does for the commits it lists.
-const repo = String(Object.assign({}, ...[changes?.now.metadata || {}].flat()).repository || '').replace(/\/$/, '')
-const commit = (hash) => (/^https?:\/\//.test(repo) ? `<a href="${escHtml(`${repo}/commit/${hash}`)}" target="_blank" rel="noopener">${escHtml(hash)}</a>` : escHtml(hash))
-const about = changes?.from
-  ? [`From ${day(changes.from.date)} (${commit(changes.from.commit)}) to ${day(changes.to.date)} (${commit(changes.to.commit)}), ${count(changes.range.commits, 'commit')}, ${count(changes.range.files, 'file')} changed`, ...(changes.notes || []).map(escHtml)].join('. ')
-  : ''
-const attrs = `deep-links pin-steps step-width="${stepWidth}"${diff ? ` diff="${diff}"` : ''}`
-// Inside <script type="application/json">, escape "<" so no "</script>" or "<!--" can end the block early.
-const modelJson = JSON.stringify(model).replace(/</g, '\\u003c')
-
-const shown = changes ? changes.now : model
-const summary = `${shown.nodes.length} nodes, ${(shown.relationships || []).length} relationships, ${(shown.flows || []).length} flows`
+let page
+try {
+  page = pageOf(model, { viewer: await import(pathToFileURL(viewerPath).href), viewerSource: readFileSync(viewerPath, 'utf8'), name: basename(input), title: titleArg, audience, diff, stepWidth, themeCss })
+} catch (e) {
+  fail(e.message)
+}
+model = page.model
+const { html, summary } = page
 if (out) {
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escHtml(title)}</title>
-<style>
-  :root { color-scheme: light dark; scrollbar-gutter: stable; } /* a flow is taller than its map: the scrollbar it brings must not shift the page */
-  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: Canvas; color: CanvasText; }
-  main { max-width: 1600px; margin: 0 auto; padding: 24px 20px; }
-  h1 { font-size: 20px; margin: 0 0 12px; }
-  h1 + p { font-size: 13px; margin: -6px 0 12px; color: color-mix(in srgb, CanvasText 62%, Canvas); }
-  h1 + p a { color: inherit; }
-  /* The map pins its toolbar and flow heads over the page while stepping a long flow: same colour as the page. */
-  calmview-map { --calmview-bg: Canvas; }
-  ${themeCss}
-</style>
-</head>
-<body>
-<main>
-<h1>${escHtml(title)}</h1>
-${about ? `<p>${about}</p>\n` : ''}<calmview-map ${attrs}><script type="application/json">${modelJson}</script></calmview-map>
-</main>
-<script type="module">
-${viewer}
-</script>
-</body>
-</html>
-`
   mkdirSync(dirname(resolve(out)), { recursive: true })
   writeFileSync(out, html)
   console.log(`wrote ${out} (${Math.round(html.length / 1024)} KB): ${summary}`)
