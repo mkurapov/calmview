@@ -1331,6 +1331,7 @@ function trimEnd(d, k) {
 
 const FONT = 13
 const LINE = 17
+const KIND_FONT = 10 // the kind under a box's name, or after an open container's
 const PAD_X = 16 // a box's side padding
 const GLYPH = 20 // room for an actor's glyph before its name
 const STACK = 5 // offset of the layer behind a box that holds parts
@@ -1363,20 +1364,31 @@ function wrap(text, max = CHARS, hard = max, rows = 2) {
 // Without a DOM, or before a web font has loaded, the width is close enough for the padding to absorb.
 let labelFont = 'sans-serif'
 let measurer
-function textWidth(str) {
+function textWidth(str, size = FONT) {
   if (measurer === undefined) measurer = globalThis.document ? document.createElement('canvas').getContext('2d') : null
-  if (!measurer) return str.length * 7.1
-  measurer.font = `${FONT}px ${labelFont}`
+  if (!measurer) return (str.length * 7.1 * size) / FONT
+  measurer.font = `${size}px ${labelFont}`
   return measurer.measureText(str).width
 }
 
 function nodeSize(n, chars = CHARS, minW = 112) {
   const db = n.type === 'database'
   const lines = db ? wrap(n.name, DB_CHARS, DB_WORD) : wrap(n.name, chars)
-  const longest = Math.max(...lines.map(textWidth))
+  const longest = Math.max(...lines.map((l) => textWidth(l)))
   // A cylinder's top cap takes 2 × CAP of its height, so give it that much more room.
   const h = (lines.length > 1 ? 60 : 46) + (db ? 2 * CAP : 0)
   return { w: Math.max(db ? 88 : minW, Math.ceil(longest) + PAD_X * 2 + (n.type === 'actor' ? GLYPH : 0)), h, lines }
+}
+
+// The kinds a box names under its name. It would otherwise pass for a service of its own that others call.
+const NAMED_KINDS = new Set(['module', 'worker', 'cron', 'function'])
+const KIND_PLURALS = { module: 'modules', worker: 'workers', cron: 'cron jobs', function: 'functions' }
+const KIND_UP = 9 // how far the name moves up to make room for the kind under it
+
+// A box's size with its kind under its name.
+function withKind(size, kind) {
+  if (!kind) return size
+  return { ...size, w: Math.max(size.w, Math.ceil(textWidth(kind, KIND_FONT)) + PAD_X * 2), h: size.h + (size.lines.length > 1 ? 14 : 6) }
 }
 
 // A container opened in place: a frame with its title (after its collapse icon) on top of its parts' layout.
@@ -1384,8 +1396,8 @@ function nodeSize(n, chars = CHARS, minW = 112) {
 const MAP_MIN_SCALE = 0.6
 const NEST_PAD = 18
 const NEST_TITLE = 38
-function blockSize(n, sub) {
-  return { w: Math.max(sub.w + NEST_PAD * 2, 160, Math.round(n.name.length * 7.2) + 56), h: sub.h + NEST_PAD + NEST_TITLE }
+function blockSize(n, sub, kinds) {
+  return { w: Math.max(sub.w + NEST_PAD * 2, 160, Math.round(n.name.length * 7.2) + 56 + (kinds ? Math.ceil(textWidth(kinds, KIND_FONT)) + 8 : 0)), h: sub.h + NEST_PAD + NEST_TITLE }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1666,6 +1678,7 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .node text { fill: var(--_fg); font-size: ${FONT}px; font-family: var(--_font); }
 .node .glyph { fill: none; stroke: var(--_muted); stroke-width: 1.25; }
 .node .cap { fill: none; stroke: var(--_under); stroke-width: 1.25; } /* a cylinder's rim: a step deeper than its own fill */
+.node text.kind { fill: var(--_muted); font-size: ${KIND_FONT}px; }
 .node.external text { fill: var(--_muted); }
 .node .shape, .frame rect { transition: stroke .12s; }
 .node:hover .shape { stroke: var(--_hover); }
@@ -1677,6 +1690,7 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .frame rect { fill: none; stroke: var(--_border); stroke-width: 1; }
 .frame text { fill: var(--_muted); font-size: 12px; font-family: var(--_font); }
 :host(:not(.seq)) .frame text { font-size: 13px; }
+:host(:not(.seq)) .frame .kind { fill: var(--_muted); font-size: ${KIND_FONT}px; font-weight: 400; }
 .frame { cursor: pointer; }
 .frame:hover rect { stroke: var(--_hover); }
 .frame.selected rect { stroke: var(--_select); stroke-width: 2; }
@@ -2858,6 +2872,22 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     return this.s.open.has(id) && this.canOpen(id)
   }
 
+  // The kind a box names on the map, if it is one worth naming. An outside system's is not ours to explain.
+  ownKind(n) {
+    return NAMED_KINDS.has(n.meta.kind) && n.type !== 'database' && n.type !== 'actor' && !this.isExternal(n) && !this.m.brokers.has(n.id) ? n.meta.kind : null
+  }
+  // "5 modules" for an open container whose parts, stores and brokers aside, are all of one such kind. It says so
+  // once, in place of every part.
+  partKinds(id) {
+    const { N } = this.m
+    const kids = N.get(id).children.filter((c) => this.shown(c) && !this.isInfra(c)).map((c) => N.get(c))
+    const kind = kids.length > 1 && this.ownKind(kids[0])
+    return kind && kids.every((c) => this.ownKind(c) === kind) ? `${kids.length} ${KIND_PLURALS[kind]}` : null
+  }
+  kindOn(n) {
+    return n.parent && this.isOpen(n.parent) && this.partKinds(n.parent) ? null : this.ownKind(n)
+  }
+
   // The size of each box, and the layout inside the ones that are open: a container opened in place is a
   // block holding its parts' own layout.
   sizeBoxes(ids) {
@@ -2868,8 +2898,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       if (this.isOpen(id)) {
         const sub = this.nestIn(id)
         subs.set(id, sub)
-        sizes.set(id, blockSize(N.get(id), sub))
-      } else sizes.set(id, nodeSize(N.get(id)))
+        sizes.set(id, blockSize(N.get(id), sub, this.partKinds(id)))
+      } else sizes.set(id, withKind(nodeSize(N.get(id)), this.kindOn(N.get(id))))
     }
     return { subs, sizes }
   }
@@ -3609,7 +3639,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     // The icon before a name closes the container again.
     const frameTitles = view.frames.map((f) => {
       const { name } = N.get(f.id)
-      const title = `<g class="frame${sel === f.id ? ' selected' : ''}" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><text x="${f.x + 31}" y="${f.y + 24}">${esc(name)}</text></g>`
+      const kinds = this.partKinds(f.id)
+      const title = `<g class="frame${sel === f.id ? ' selected' : ''}" data-id="${esc(f.id)}" data-frame="1" aria-hidden="true"><text x="${f.x + 31}" y="${f.y + 24}">${esc(name)}${kinds ? `<tspan class="kind" dx="8">${kinds}</tspan>` : ''}</text></g>`
       return title + foldToggle(f.id, name, f.x + 19, f.y + 19.25)
     })
 
@@ -3661,6 +3692,7 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
         attrs: ` tabindex="0" role="button"${container ? ' aria-expanded="false"' : ''}`,
         label: container ? `${n.name}, ${n.children.length} parts, open here` : n.name,
         stacked: container,
+        kind: this.kindOn(n),
         badged: !away
       }))
     }
@@ -3681,11 +3713,11 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
 
   // A box on the map or at the head of a lifeline, with how it changed marked on it. `cls` holds the classes
   // only that view gives it; the falsy ones are left out.
-  nodeMarkup(n, b, lines, { cls, change, attrs, label, title, stacked, badged = true }) {
-    const kind = this.isExternal(n) ? 'external' : n.type === 'actor' && 'actor'
-    const all = ['node', kind, ...cls, change ? `d-${change}` : this.marked() && 'd-same'].filter(Boolean).join(' ')
-    const name = label + (change ? `, ${DIFF_WORDS[change]}` : '')
-    return `<g class="${all}" data-id="${esc(n.id)}"${attrs} aria-label="${esc(name)}">${title ? `<title>${esc(title)}</title>` : ''}${shape(n, b, stacked, this.m.brokers.has(n.id))}${text(n, b, lines)}${change && badged ? badge(change, b) : ''}</g>`
+  nodeMarkup(n, b, lines, { cls, change, attrs, label, title, stacked, kind, badged = true }) {
+    const whose = this.isExternal(n) ? 'external' : n.type === 'actor' && 'actor'
+    const all = ['node', whose, ...cls, change ? `d-${change}` : this.marked() && 'd-same'].filter(Boolean).join(' ')
+    const name = label + (kind ? `, ${kind}` : '') + (change ? `, ${DIFF_WORDS[change]}` : '')
+    return `<g class="${all}" data-id="${esc(n.id)}"${attrs} aria-label="${esc(name)}">${title ? `<title>${esc(title)}</title>` : ''}${shape(n, b, stacked, this.m.brokers.has(n.id))}${text(n, b, lines, kind)}${change && badged ? badge(change, b) : ''}</g>`
   }
 
   // The names at the two ends of an arrow on the map: "A → B", or "A ⇄ B" when it runs both ways.
@@ -4726,13 +4758,13 @@ function leadOf(text) {
   return m ? `<b>${esc(m[1])}</b><span>${esc(m[2])}</span>` : `<b>${esc(text)}</b>`
 }
 
-function text(n, b, lines) {
+function text(n, b, lines, kind) {
   // Labels start at the left padding; a cylinder's is centred in its body, below the top cap.
   const db = n.type === 'database'
   const x = db ? b.x + b.w / 2 : b.x + PAD_X + (n.type === 'actor' ? GLYPH : 0)
-  const cy = b.y + b.h / 2 + (db ? CAP : 0)
+  const cy = b.y + b.h / 2 + (db ? CAP : 0) - (kind ? KIND_UP : 0)
   const top = cy - ((lines.length - 1) * LINE) / 2 + FONT / 3
-  return `<text text-anchor="${db ? 'middle' : 'start'}">${lines.map((l, i) => `<tspan x="${r1(x)}" y="${r1(top + i * LINE)}">${esc(l)}</tspan>`).join('')}</text>`
+  return `<text text-anchor="${db ? 'middle' : 'start'}">${lines.map((l, i) => `<tspan x="${r1(x)}" y="${r1(top + i * LINE)}">${esc(l)}</tspan>`).join('')}</text>${kind ? `<text class="kind" x="${r1(x)}" y="${r1(top + (lines.length - 1) * LINE + 18)}">${esc(kind)}</text>` : ''}`
 }
 
 if (globalThis.customElements && !customElements.get('calmview-map')) customElements.define('calmview-map', CalmviewMap)
