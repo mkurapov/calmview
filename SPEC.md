@@ -64,6 +64,7 @@ The plugin is called **Calmview**: a calm, simple view of how a system fits toge
 | `vscode/` | VS Code extension | Previews `*.architecture.json` and `*.changes.json` files with the same viewer, live as the file changes; published separately (see VS Code extension) |
 | `/calmview:since` | Command | Compares the system at two points in time and renders the changes (see What changed since) |
 | `scripts/lib/check.mjs` | Module | The checks themselves, shared by `check-calm.mjs` and the VS Code extension |
+| `scripts/lib/page.mjs` | Module | The standalone page, shared by `render.mjs` and the VS Code extension's Export to HTML |
 | `scripts/changes.mjs` | Script | Compares two models by id, with the evidence git has for the time between them |
 
 ## Model scope
@@ -290,6 +291,7 @@ A small VS Code extension that opens the CALM files the skill writes and renders
 | Source links | The details panel's source paths open in the workspace instead of on GitHub: a file opens, a folder is revealed in the explorer, a glob opens a quick pick of the matching files. Paths resolve against the checkout the model describes (see Finding the code), then the model file's folder and the workspace root, then the repository on the web. |
 | Where am I | With a source file in front, the status bar names the part it belongs to. Clicking it, or "Calmview: Show This File's Part", selects that part in the preview. The most specific `sources` path wins; when several parts name the same file, the reader picks. |
 | Branch changes | Parts whose files differ from where the branch left the default branch, committed or not, are marked as changed, also from inside a closed container. A part's details list the files. "Changes" in the toolbar turns the marks off. Follows edits, commits and branch switches. Off in an untrusted workspace, because it runs git. |
+| Export to HTML | "Calmview: Export to HTML…" writes the same standalone page as `render.mjs`, from the model as it is in the editor, unsaved edits included. With audience views it asks who the page is for, offering the preview's current one first; an audience page leaves out what that view hides, as `--audience` does. It can then open the page in a browser, at the view the preview was showing. |
 | Model links | A node with `detailed-architecture` pointing at a relative path or workspace file has an "Open its architecture" link that opens that file in a new preview. URLs and git refs stay plain links until stitching exists. |
 | Reveal in model | "Reveal in model" in the details panel moves the text cursor to the selected node, relationship or flow in the JSON (found by `unique-id`). The reverse, "Show in preview", selects the element under the cursor. |
 | Theme | Follows the VS Code colour theme: the extension sets the viewer's `theme` attribute from the webview's `vscode-light` / `vscode-dark` / `vscode-high-contrast` body class, and maps `--calmview-*` tokens to `--vscode-*` theme colours (interface font, foreground, background, focus border, link colour). |
@@ -318,11 +320,11 @@ A model can be kept in another repository than the one it describes. When `metad
 
 - **In:** preview, live update, workspace source links, theme, Problems panel, publishing to the VS Code Marketplace and Open VSX.
 - **Out:** editing the model through the diagram (same non-goal as the viewer) and running the extraction skill from VS Code (that is Claude Code's job).
-- **Later:** a stitched preview that follows `detailed-architecture` links across workspace folders; a "Render to HTML" command that runs `render.mjs` with the same flags as the skill.
+- **Later:** a stitched preview that follows `detailed-architecture` links across workspace folders; the docs-site component (`--component`) and themes (`--theme`) from the extension.
 
 ### Packaging
 
-Lives in this repo as `vscode/`, in plain JavaScript with no dependencies. Its build (`vscode/build.mjs`) only copies in the viewer and the checks. It's published on its own, not inside the Claude Code plugin, because people who only read models (reviewers, other teams) need it without the plugin. The plugin's `calmview:render` skill mentions it when it reports the output path.
+Lives in this repo as `vscode/`, in plain JavaScript with no dependencies. Its build (`vscode/build.mjs`) only copies in the viewer, the checks and the page builder. It's published on its own, not inside the Claude Code plugin, because people who only read models (reviewers, other teams) need it without the plugin. The plugin's `calmview:render` skill mentions it when it reports the output path.
 
 ## What changed since
 

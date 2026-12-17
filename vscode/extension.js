@@ -1,5 +1,6 @@
 // Calmview for VS Code: previews CALM architecture models with the same viewer as the rendered page.
 import * as vscode from 'vscode'
+import { exportHtml } from './lib/export.js'
 import { isModel, isOurs } from './lib/files.js'
 import { elementAt, parseTree } from './lib/json.js'
 import { Parts } from './lib/parts.js'
@@ -45,6 +46,15 @@ export function activate(context) {
       else vscode.window.setStatusBarMessage('$(info) Put the cursor in a node, relationship or flow first', 4000)
     }),
     command('showPart', () => parts.open()),
+    command('exportHtml', async (uri) => {
+      // From the preview in front, it starts from what that shows; from a file, from the model's own start.
+      const front = previews.active
+      const file = uri instanceof vscode.Uri ? uri : front ? front.document.uri : target(uri)
+      if (!file) return
+      const preview = front && front.document.uri.toString() === file.toString() ? front : previews.of(file)
+      const document = preview?.document ?? (await vscode.workspace.openTextDocument(file))
+      return exportHtml(context.extensionUri, document, preview?.shown ?? {})
+    }),
     command('revealInModel', () => previews.active?.reveal()),
     command('copyLink', () => previews.active?.copyLink()),
   )

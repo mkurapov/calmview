@@ -13,7 +13,7 @@ Open a `*.architecture.json` file and click the preview button in the editor's t
 - **To the JSON and back.** "Reveal in model" in the details puts the cursor on that part, connection or step. **Calmview: Show in Preview** in the editor does the reverse.
 - **Other models.** "Open its architecture" opens the model a part links to.
 - **Problems.** Broken references, missing source paths and other mistakes show in the Problems panel, with the model's open questions.
-- **Share.** Right-click the map and choose **Copy Link to This View**, then paste it after the URL of the published page.
+- **Share.** **Calmview: Export to HTML…** saves the map as one web page that works anywhere, for everyone or for one audience view. Or right-click the map and choose **Copy Link to This View**, then paste it after the URL of the published page.
 
 It also opens the `*.changes.json` files Calmview writes to show what changed between two points in time.
 

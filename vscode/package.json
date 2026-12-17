@@ -39,6 +39,7 @@
       { "command": "calmview.showInPreview", "title": "Show in Preview", "category": "Calmview" },
       { "command": "calmview.showPart", "title": "Show This File's Part", "category": "Calmview" },
       { "command": "calmview.revealInModel", "title": "Reveal in Model", "category": "Calmview" },
+      { "command": "calmview.exportHtml", "title": "Export to HTML…", "category": "Calmview", "icon": "$(export)" },
       { "command": "calmview.copyLink", "title": "Copy Link to This View", "category": "Calmview" }
     ],
     "customEditors": [
@@ -56,7 +57,8 @@
         { "command": "calmview.showInPreview", "when": "editorTextFocus && resourceFilename =~ /\\.architecture\\.json$/" },
         { "command": "calmview.showPart", "when": "calmview.hasPart" },
         { "command": "calmview.revealInModel", "when": "activeCustomEditorId == calmview.preview && resourceFilename =~ /\\.architecture\\.json$/" },
-        { "command": "calmview.copyLink", "when": "activeCustomEditorId == calmview.preview" }
+        { "command": "calmview.copyLink", "when": "activeCustomEditorId == calmview.preview" },
+        { "command": "calmview.exportHtml", "when": "resourceFilename =~ /\\.(architecture|changes)\\.json$/" }
       ],
       "editor/title": [
         {
@@ -64,17 +66,20 @@
           "alt": "calmview.openPreview",
           "when": "resourceFilename =~ /\\.(architecture|changes)\\.json$/ && activeCustomEditorId != calmview.preview",
           "group": "navigation"
-        }
+        },
+        { "command": "calmview.exportHtml", "when": "activeCustomEditorId == calmview.preview", "group": "navigation" }
       ],
       "explorer/context": [
-        { "command": "calmview.openPreview", "when": "resourceFilename =~ /\\.(architecture|changes)\\.json$/", "group": "navigation@90" }
+        { "command": "calmview.openPreview", "when": "resourceFilename =~ /\\.(architecture|changes)\\.json$/", "group": "navigation@90" },
+        { "command": "calmview.exportHtml", "when": "resourceFilename =~ /\\.(architecture|changes)\\.json$/", "group": "navigation@91" }
       ],
       "editor/context": [
         { "command": "calmview.showInPreview", "when": "resourceFilename =~ /\\.architecture\\.json$/", "group": "navigation@90" }
       ],
       "webview/context": [
         { "command": "calmview.revealInModel", "when": "webviewId == calmview.preview && calmviewSelected", "group": "calmview@1" },
-        { "command": "calmview.copyLink", "when": "webviewId == calmview.preview", "group": "calmview@2" }
+        { "command": "calmview.copyLink", "when": "webviewId == calmview.preview", "group": "calmview@2" },
+        { "command": "calmview.exportHtml", "when": "webviewId == calmview.preview", "group": "calmview@3" }
       ]
     }
   }

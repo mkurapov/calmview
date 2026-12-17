@@ -62,7 +62,7 @@ The page shows the changes two ways: a walkthrough of one change at a time, or a
 
 ## Preview in VS Code
 
-The extension in [`vscode/`](vscode/README.md) shows the map next to the JSON, live as you edit, with the validator's findings in the Problems panel. It isn't on the Marketplace yet; build and install it with:
+The extension in [`vscode/`](vscode/README.md) shows the map next to the JSON, live as you edit, with the validator's findings in the Problems panel, and exports the same page `render.mjs` writes. It isn't on the Marketplace yet; build and install it with:
 
 ```bash
 cd vscode && npm run package && code --install-extension calmview-0.1.0.vsix
@@ -90,6 +90,7 @@ Add `pin-steps` to keep the toolbar, lifeline heads and current phase pinned whi
 | `scripts/render.mjs` | Renders a model to a page or a component |
 | `scripts/changes.mjs` | Compares two models and the commits between them |
 | `scripts/lib/check.mjs` | The validator's checks, shared with the VS Code extension |
+| `scripts/lib/page.mjs` | The standalone page, shared by `render.mjs` and the VS Code extension |
 | `vscode/` | The VS Code extension |
 | `viewer/calmview.js` | The `<calmview-map>` web component, no dependencies |
 | `dev/serve.mjs` | Live preview of any models (`node dev/serve.mjs [file or dir ...] [--theme t.json]`), reloading on viewer, model or theme changes |

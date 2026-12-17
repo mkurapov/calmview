@@ -147,3 +147,19 @@ test('the parts a branch touches are marked, also inside closed containers and a
   full.s.branch = false
   assert.equal(full.dNode('app'), null)
 })
+
+test('the extension exports the page render.mjs writes', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { pageOf } = await import('../scripts/lib/page.mjs')
+  const viewer = await import('../viewer/calmview.js')
+  const dir = mkdtempSync(join(tmpdir(), 'calmview-page-'))
+  const doc = { ...model, metadata: { views: [{ 'unique-id': 'outside', name: 'Outside', keep: ['public', 'external'] }] } }
+  writeFileSync(join(dir, 'app.architecture.json'), JSON.stringify(doc))
+  const render = new URL('../scripts/render.mjs', import.meta.url).pathname
+  execFileSync('node', [render, join(dir, 'app.architecture.json'), '-o', join(dir, 'p.html'), '--audience', 'outside'])
+  const viewerSource = readFileSync(new URL('../viewer/calmview.js', import.meta.url), 'utf8')
+  const page = (audience) => pageOf(doc, { viewer, viewerSource, name: 'app.architecture.json', audience })
+  assert.equal(page('outside').html, readFileSync(join(dir, 'p.html'), 'utf8'))
+  assert.doesNotMatch(page('outside').html, /worker-to-db/)
+  assert.throws(() => page('nope'), /has no view "nope" \(views: outside\)/)
+})
