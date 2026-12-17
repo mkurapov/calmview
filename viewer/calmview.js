@@ -1378,6 +1378,9 @@ const CSS = `
   --_grey-under: color-mix(in srgb, var(--_fg) 18%, var(--_surface));
   --_hover: color-mix(in srgb, var(--_accent) 35%, var(--_surface)); /* a hovered box's or group's outline; --_select is for selected */
   --_select: color-mix(in srgb, var(--_accent) 75%, var(--_surface)); /* a selected box, group or relationship on the map, and the current step's arrow in a flow: clear, but softer than the full accent */
+  /* A proposal's change hue: its own, never the accent, which hover, selection and the current step use,
+     so a lit arrow never reads as a changed one. */
+  --_chg: var(--calmview-changed, #b35c00);
   display: block;
   font-family: var(--_font);
   color: var(--_fg);
@@ -1394,6 +1397,7 @@ const CSS = `
   --_edge: var(--calmview-edge, #656c76);
   --_accent: var(--calmview-accent, #5f99e4);
   --_hover: color-mix(in srgb, var(--_accent) 60%, var(--_surface));
+  --_chg: var(--calmview-changed, #e0913a);
 }
 * { box-sizing: border-box; }
 button, select { font: inherit; font-size: 13px; color: var(--_fg); background: var(--_surface); border: 1px solid var(--_border); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
@@ -1558,12 +1562,14 @@ svg { display: block; margin: 0 auto; overflow: visible; }
 .rest { pointer-events: none; opacity: .42; transition: opacity ${FADE}ms ease-out; } /* on the layer, not each line, so lines that share a stretch don't add up to a darker one */
 .rest path { fill: none; stroke: var(--_edge); stroke-width: 1.25; }
 .rest .async, .wire.async { stroke-dasharray: 5 4; }
-.rest.d-added { opacity: .75; } .rest.d-changed { opacity: .6; } .rest.d-removed { opacity: .5; }
-.rest:is(.d-added, .d-changed) path { stroke: var(--_fg); } .rest.d-added path { stroke-width: 1.5; }
-.rest.d-removed path { stroke: var(--_muted); stroke-dasharray: 3 3; }
-.lit .rest { opacity: .16; } .lit .rest:is(.d-added, .d-changed, .d-removed) { opacity: .35; }
+.rest.d-added { opacity: .85; } .rest.d-changed { opacity: .7; } .rest.d-removed { opacity: .5; }
+.rest.d-added path { stroke: var(--_add); stroke-width: 1.5; } .rest.d-changed path { stroke: var(--_chg); }
+.rest.d-removed path { stroke: var(--_del); stroke-dasharray: 3 3; }
+/* What an option changes stays in sight while something is lit: it steps back less than the rest. */
+.lit .rest { opacity: .16; } .lit .rest:is(.d-added, .d-changed, .d-removed) { opacity: .5; }
 .wire { pointer-events: none; fill: none; stroke: var(--_edge); stroke-width: 1.75; opacity: 0; transition: opacity ${FADE}ms ease-out, stroke ${FADE}ms ease-out; }
 .wire:is(.on, .selected) { stroke: var(--_select); opacity: 1; }
+.wire.d-removed { stroke-dasharray: 3 3; } /* lit, a removed link is still drawn as gone */
 @media (prefers-reduced-motion: reduce) { .rest, .wire { transition: none; } }
 .mk path { fill: var(--_edge); stroke: var(--_edge); stroke-width: 4; stroke-linejoin: round; }
 .mk.mk-accent path { fill: var(--_select); stroke: var(--_select); }
@@ -1617,9 +1623,10 @@ button:disabled { opacity: .4; cursor: default; }
 .seq-msg.active .seq-proto { fill: var(--_fg); stroke: var(--_tint); }
 .seq-msg.active .seq-label { fill: var(--_fg); }
 .seq-msg:hover .seq-label { fill: var(--_fg); }
-:host { --_chg: var(--calmview-changed, var(--_accent)); --_add: var(--calmview-added, var(--_chg)); --_del: var(--calmview-removed, var(--_muted)); }
-/* Proposal diff, quiet style: one change hue, the kind of change carried by form and a small glyph,
-   untouched parts faded back so the changes stand out by contrast rather than by colour. */
+:host { --_add: var(--calmview-added, var(--_chg)); --_del: var(--calmview-removed, var(--_muted)); }
+/* Proposal diff, quiet style: one change hue (--_chg, set with the theme), the kind of change carried by
+   form and a small glyph, untouched parts faded back so the changes stand out by contrast. A selected box
+   or frame takes the selection outline; its badge still says what changed. */
 .node.d-same text { fill: color-mix(in srgb, var(--_muted) 65%, var(--_surface)); }
 .node.d-same:not(.selected, .active) .shape { fill: color-mix(in srgb, var(--_fill) 55%, var(--_surface)); }
 .node.d-same .stack { fill: color-mix(in srgb, var(--_under) 55%, var(--_surface)); }
@@ -1628,11 +1635,11 @@ button:disabled { opacity: .4; cursor: default; }
 .node.d-same:is(:hover, .selected, .active) text { fill: var(--_fg); }
 .node.d-same:hover .shape { stroke: var(--_hover); }
 .node.d-same.selected .shape { stroke: var(--_select); }
-.node.d-added .shape { stroke: var(--_add); stroke-width: 1.75; }
-.node.d-changed .shape { stroke: var(--_chg); stroke-width: 1.75; }
-.node.d-inside .shape { stroke: var(--_chg); stroke-width: 1.25; }
+.node.d-added:not(.selected) .shape { stroke: var(--_add); stroke-width: 1.75; }
+.node.d-changed:not(.selected) .shape { stroke: var(--_chg); stroke-width: 1.75; }
+.node.d-inside:not(.selected) .shape { stroke: var(--_chg); stroke-width: 1.25; }
 .node.d-removed { opacity: .5; }
-.node.d-removed .shape { stroke: var(--_del); stroke-dasharray: 4 3; }
+.node.d-removed .shape { stroke-dasharray: 4 3; } .node.d-removed:not(.selected) .shape { stroke: var(--_del); }
 .node.d-removed text { text-decoration: line-through; fill: var(--_muted); }
 .dbadge .ring { fill: var(--_surface); stroke-width: 1.25; }
 .dbadge .glyph { fill: none; stroke-width: 1.75; stroke-linecap: round; }
@@ -1641,11 +1648,12 @@ button:disabled { opacity: .4; cursor: default; }
 .dbadge.changed .ring, .dbadge.inside .ring { stroke: var(--_chg); } .dbadge.changed .pip, .dbadge.inside .pip { fill: var(--_chg); }
 .dbadge.inside .ring { stroke-dasharray: 2 2; }
 .dbadge.removed .ring, .dbadge.removed .glyph { stroke: var(--_del); }
-.edge.d-added:not(.active):not(.selected) .line { stroke: var(--_fg); opacity: .6; stroke-width: 1.5; }
-.edge.d-changed:not(.active):not(.selected) .line { stroke: var(--_fg); opacity: .4; stroke-width: 1.25; }
-.edge.d-removed:not(.active):not(.selected) .line { stroke: var(--_muted); opacity: .5; stroke-dasharray: 3 3; }
-.frame.d-added rect, .frame.d-changed rect { stroke: var(--_chg); stroke-width: 1.25; }
-.dchip { display: inline-block; font-size: 11px; font-weight: 600; border-radius: 999px; padding: 0 8px; color: #fff; margin: 0 4px 0 0; }
+.edge.d-added:not(.active):not(.selected) .line { stroke: var(--_add); opacity: .85; stroke-width: 1.5; }
+.edge.d-changed:not(.active):not(.selected) .line { stroke: var(--_chg); opacity: .7; stroke-width: 1.25; }
+.edge.d-removed:not(.active):not(.selected) .line { stroke: var(--_del); opacity: .5; stroke-dasharray: 3 3; }
+.edge.d-removed .line { stroke-dasharray: 3 3; }
+.frame:is(.d-added, .d-changed):not(.selected) rect { stroke: var(--_chg); stroke-width: 1.25; }
+.dchip { display: inline-block; font-size: 11px; font-weight: 600; border-radius: 999px; padding: 0 8px; color: var(--_surface); margin: 0 4px 0 0; }
 .dchip.added { background: var(--_add); } .dchip.changed, .dchip.inside { background: var(--_chg); } .dchip.removed, .dchip.rejected { background: var(--_del); }
 .dchip.chosen { background: var(--_add); } .dchip.draft, .dchip.superseded { background: var(--_muted); }
 .was { color: var(--_muted); text-decoration: line-through; }
@@ -3001,7 +3009,8 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
       rest.get(d).push(`<path${t.links.every(async) ? ' class="async"' : ''} d="${t.d}"${t.start ? ' marker-start="url(#mk)"' : ''}${t.end ? ' marker-end="url(#mk)"' : ''}/>`)
       for (const l of t.links) {
         const on = selEdge === t.key || (sel && (l.a === sel || l.b === sel))
-        wires.push(`<path class="wire${async(l) ? ' async' : ''}${on ? ' selected' : ''}" data-link="${esc(l.key)}" d="${t.paths.get(l.key)}" marker-end="url(#mk-accent)"/>`)
+        const ld = this.dEdges(l.edges)
+        wires.push(`<path class="wire${async(l) ? ' async' : ''}${ld ? ` d-${ld}` : ''}${on ? ' selected' : ''}" data-link="${esc(l.key)}" d="${t.paths.get(l.key)}" marker-end="url(#mk-accent)"/>`)
       }
       let label = s.protocols ? protocolLabel(es) : ''
       if (label && !fits(t.mx, t.my - 4, label.length * 6.2)) label = ''
