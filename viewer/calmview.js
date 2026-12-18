@@ -3854,11 +3854,12 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     this.classList.toggle('more', st.scrollWidth - st.clientWidth - st.scrollLeft > 1)
   }
 
-  // What scrolls the page: a scrolling box around the map, or null for the window.
-  scroller() {
+  // What scrolls the page: a scrolling box around the map, or null for the window. With `fits`, a box
+  // that could scroll counts even while its content fits it: the panel sticks to that box all the same.
+  scroller(fits = false) {
     for (let el = this.parentElement || this.getRootNode().host; el; el = el.parentElement || (el.getRootNode() && el.getRootNode().host)) {
       const oy = getComputedStyle(el).overflowY
-      if (/(auto|scroll|overlay)/.test(oy) && el.scrollHeight > el.clientHeight) return el
+      if (/(auto|scroll|overlay)/.test(oy) && (fits || el.scrollHeight > el.clientHeight)) return el
     }
     return null
   }
@@ -4255,7 +4256,9 @@ class CalmviewMap extends (globalThis.HTMLElement || class {}) {
     const p = this.$.panel
     if (!p.classList.contains('list') || this.classList.contains('narrow')) return p.style.removeProperty('--_list-h')
     if (!this.docked()) return // sliding out: it keeps its height
-    const box = this.scroller()
+    // Measured against the box whether or not it overflows yet: the list's own height decides that, and
+    // switching between the box and the window as it does would resize the list back and forth forever.
+    const box = this.scroller(true)
     const top = p.getBoundingClientRect().top + (box ? box.scrollTop - box.getBoundingClientRect().top : window.scrollY)
     p.style.setProperty('--_list-h', `${Math.max(320, Math.floor((box ? box.clientHeight : window.innerHeight) - top - 24))}px`)
   }
