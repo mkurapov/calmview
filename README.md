@@ -62,7 +62,13 @@ The page shows the changes two ways: a walkthrough of one change at a time, or a
 
 ## Compare a proposal's options
 
-A proposal is a few options for one change, each a patch against the current model (`<option>.proposal.json`, with `metadata.basis: "proposal"`). Render them together:
+A proposal is a few options for one change, each a patch against the current model (`<option>.proposal.json`, with `metadata.basis: "proposal"`). To have Claude draft the options from a spec and render them, run:
+
+```
+/calmview:propose path/to/spec.md
+```
+
+To render options you already have:
 
 ```bash
 node scripts/render.mjs examples/proposals/grant-spent-amounts -o proposals.html

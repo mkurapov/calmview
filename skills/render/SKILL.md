@@ -24,6 +24,7 @@ Paths below are relative to this plugin's root (the folder that holds `scripts/`
 |---|---|---|
 | A page to open, attach or put on a wiki (default) | `node scripts/render.mjs <model> -o <out>.html` | One self-contained HTML file: viewer and model inlined, no network calls |
 | To show what changed between two points in time | `node scripts/render.mjs <name>.changes.json -o <out>.html` | The same kind of page, with the changes marked. The changes file comes from `scripts/changes.mjs`; `/calmview:since` does the whole job. `--diff all\|tour` pins one way of showing them |
+| To compare a proposal's options | `node scripts/render.mjs <folder of *.proposal.json> -o <out>.html` | The options as tabs over the base model, each on one shared layout. `calmview:propose` writes the options from a spec and renders them |
 | To embed in a docs site (Docusaurus, MkDocs, Starlight, VitePress, plain HTML) | `node scripts/render.mjs <model> --component <dir>` | `calmview.js` and the model JSON in `<dir>`, plus the embed snippet printed to stdout |
 
 Options for both:
