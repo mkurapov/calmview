@@ -6,7 +6,8 @@
 //
 // Usage: node dev/serve.mjs [<model.architecture.json | dir> ...] [--theme <theme.json>] [--port 4180] [--host 127.0.0.1]
 //   Each path is a model file or a directory searched for *.architecture.json and *.changes.json (a few levels deep,
-//   skipping node_modules, build output and dot-folders). With no paths it serves examples/.
+//   skipping node_modules, build output and dot-folders). A folder of *.proposal.json options is served as one
+//   proposal, named after the folder, with its options as tabs. With no paths it serves examples/.
 //   e.g. node dev/serve.mjs examples ../my-repo ../other/system.architecture.json
 // Open:  http://127.0.0.1:4180/?model=<name>   (&theme=<path to theme.json> overrides --theme)
 //
@@ -28,13 +29,14 @@ import {
 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { themeToCss } from "../scripts/lib/theme.mjs";
+import { optionFiles, PATCH, readProposals } from "../scripts/lib/proposals.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cwd = process.cwd();
 const SUFFIX = ".architecture.json";
 // The same system at two points in time, from scripts/changes.mjs. The viewer opens it like a model.
 const CHANGES = ".changes.json";
-const isModelFile = (f) => f.endsWith(SUFFIX) || f.endsWith(CHANGES);
+const isModelFile = (f) => f.endsWith(SUFFIX) || f.endsWith(CHANGES) || f.endsWith(PATCH);
 const SKIP = new Set(["node_modules", "dist", "build", "out", "coverage", "target", "vendor"]);
 const DEPTH = 3;
 
@@ -86,8 +88,10 @@ async function scan(dir, depth, found) {
   } catch {
     return;
   }
+  // A folder of a proposal's options stands for the proposal as a whole.
+  if (entries.some((e) => e.isFile() && e.name.endsWith(PATCH))) found.push(dir);
   for (const e of entries) {
-    if (e.isFile() && isModelFile(e.name)) found.push(join(dir, e.name));
+    if (e.isFile() && isModelFile(e.name) && !e.name.endsWith(PATCH)) found.push(join(dir, e.name));
     else if (
       e.isDirectory() &&
       depth > 0 &&
@@ -101,16 +105,21 @@ async function scan(dir, depth, found) {
 // name -> absolute path. Names are the file name without the suffix; when two models share one,
 // each gets its parent folder in front (my-repo/system, examples/system).
 let models = new Map();
+// The entries that are a folder of proposal options rather than one file.
+const proposalDirs = new Set();
 async function discover() {
   const files = [];
   for (const s of sources) {
     const st = await stat(s).catch(() => null);
     if (st?.isDirectory()) await scan(s, DEPTH, files);
+    else if (st?.isFile() && s.endsWith(PATCH)) files.push(dirname(s));
     else if (st?.isFile()) files.push(s);
     else console.warn(`warn ${s}: not found`);
   }
   const unique = [...new Set(files)];
-  const base = (f) => basename(f, f.endsWith(CHANGES) ? ".json" : SUFFIX);
+  proposalDirs.clear();
+  for (const f of unique) if (!isModelFile(f)) proposalDirs.add(f);
+  const base = (f) => basename(f, f.endsWith(CHANGES) ? ".json" : f.endsWith(SUFFIX) ? SUFFIX : "");
   const count = new Map();
   for (const f of unique) count.set(base(f), (count.get(base(f)) || 0) + 1);
   const next = new Map();
@@ -120,7 +129,7 @@ async function discover() {
     next.set(next.has(name) ? relative(cwd, f) : name, f);
   }
   models = new Map([...next].sort(([a], [b]) => a.localeCompare(b)));
-  for (const f of models.values()) watchDir(dirname(f), false);
+  for (const f of models.values()) watchDir(proposalDirs.has(f) ? f : dirname(f), false);
   return models;
 }
 
@@ -280,7 +289,13 @@ createServer(async (req, res) => {
       if (!models.has(name)) await discover();
       const file = models.get(name);
       if (!file) return send(res, 404, "text/plain", `no model ${name}`);
-      return send(res, 200, "application/json", await readFile(file));
+      if (!proposalDirs.has(file))
+        return send(res, 200, "application/json", await readFile(file));
+      // Imported fresh so an edit to the viewer's patching shows on the next reload.
+      const viewer = await import(`../viewer/calmview.js?t=${Date.now()}`);
+      const { doc, warnings } = readProposals(optionFiles([file]), { viewer });
+      for (const w of warnings) console.warn(`warn ${w}`);
+      return send(res, 200, "application/json", JSON.stringify(doc));
     }
     const file = safePath(url.pathname);
     send(res, 200, types[extname(file)] || "application/octet-stream", await readFile(file));
